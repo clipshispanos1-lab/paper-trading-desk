@@ -235,6 +235,7 @@ table.t td button{border:1px solid var(--line);min-height:26px;font-size:12px}
 <symbol id="i-book" viewBox="0 0 18 18"><path d="M2 3.5c2.5-1 5-1 7 .5 2-1.5 4.5-1.5 7-.5v11c-2.5-1-5-1-7 .5-2-1.5-4.5-1.5-7-.5z"/><path d="M9 4v11"/></symbol>
 <symbol id="i-chev" viewBox="0 0 18 18"><path d="M5 7l4 4 4-4"/></symbol>
 <symbol id="i-rewind" viewBox="0 0 18 18"><path d="M9 4L3 9l6 5zM16 4l-6 5 6 5z"/></symbol>
+<symbol id="i-wallet" viewBox="0 0 18 18"><rect x="2" y="4.5" width="14" height="10" rx="1.5"/><path d="M2 7.5h14M11.5 11h2"/></symbol>
 <symbol id="i-users" viewBox="0 0 18 18"><circle cx="6.5" cy="6" r="2.5"/><path d="M2 15c0-2.5 2-4 4.5-4s4.5 1.5 4.5 4"/><circle cx="12.5" cy="6.5" r="2"/><path d="M12 11c2.3 0 4 1.3 4 3.5"/></symbol>
 </defs></svg>
 
@@ -252,7 +253,7 @@ table.t td button{border:1px solid var(--line);min-height:26px;font-size:12px}
   <button data-menu="speed" aria-haspopup="true" id="spBtn"><svg class="i"><use href="#i-play"/></svg>Sim speed 1×</button>
   <span class="sep"></span>
   <button id="undo" aria-label="Undo last drawing"><svg class="i"><use href="#i-undo"/></svg></button>
-  <div class="r"><span class="mute" id="mode" style="font-size:12px"></span><button data-menu="help" aria-haspopup="true" id="helpBtn" aria-label="Keyboard shortcuts and tips" title="Shortcuts and tips (?)" style="font-weight:700;min-width:32px;justify-content:center">?</button><button data-menu="room" aria-haspopup="true" id="roomBtn" class="roombtn"><svg class="i"><use href="#i-users"/></svg> Multiplayer</button><button class="tradebtn" id="tradeTop">Trade</button></div>
+  <div class="r"><span class="mute" id="mode" style="font-size:12px"></span><button data-menu="help" aria-haspopup="true" id="helpBtn" aria-label="Keyboard shortcuts and tips" title="Shortcuts and tips (?)" style="font-weight:700;min-width:32px;justify-content:center">?</button><button data-menu="acct" aria-haspopup="true" id="acctBtn" class="roombtn" title="Starting money, reset and realism settings"><svg class="i"><use href="#i-wallet"/></svg> Account &amp; realism</button><button data-menu="room" aria-haspopup="true" id="roomBtn" class="roombtn"><svg class="i"><use href="#i-users"/></svg> Multiplayer</button><button class="tradebtn" id="tradeTop">Trade</button></div>
 </div>
 
 <div class="main">
@@ -354,7 +355,6 @@ table.t td button{border:1px solid var(--line);min-height:26px;font-size:12px}
       <span><span class="mute">Equity</span> <b id="eq">$25,000.00</b></span>
       <span><span class="mute">P&amp;L</span> <b id="pl">$0.00</b></span>
       <span><span class="mute">Buying power</span> <b id="bp">$100,000.00</b></span>
-      <button id="reset" data-menu="acct" aria-haspopup="true">Account &amp; realism</button>
       <button id="botMin" aria-label="Collapse panel"><svg class="i"><use href="#i-chev"/></svg></button>
     </div>
   </div>
@@ -1527,7 +1527,7 @@ function fillAcct(welcome){acWelcome=!!welcome;const m=$('#m-acct');m.classList.
   $('#acPre').innerHTML=START_PRESETS.map(v=>`<button type="button" data-amt="${v}" aria-pressed="${v===START}">${amtLabel(v)}</button>`).join('');
   $('#cfFee').value=cfg.fee;$('#cfSlip').value=cfg.slip;$('#cfSound').checked=cfg.sound;
   $('#acGo').textContent=acWelcome?'Start trading':role?(roomMode==='compete'?'Start my account fresh':'Start fresh for everyone in the room'):'Start fresh';
-  $('#acNote').textContent=acWelcome?'You can change this any time under "Account & realism" at the bottom right.':role&&roomMode!=='compete'?'Clears the shared account for everyone in the room. Realism settings apply right away.':'Clears positions, orders and the journal. Realism settings apply right away and don\'t need a reset.'}
+  $('#acNote').textContent=acWelcome?'You can change this any time under "Account & realism" at the top right.':role&&roomMode!=='compete'?'Clears the shared account for everyone in the room. Realism settings apply right away.':'Clears positions, orders and the journal. Realism settings apply right away and don\'t need a reset.'}
 function openWelcome(){const m=$('#m-acct');closeMenu();fillAcct(true);m.hidden=false;openM=m}
 $('#acPre').addEventListener('click',e=>{const b=e.target.closest('[data-amt]');if(!b)return;acPick=+b.dataset.amt;$('#acAmt').value='';$$('#acPre [data-amt]').forEach(x=>x.setAttribute('aria-pressed',x===b))});
 $('#acAmt').addEventListener('input',()=>{const v=+$('#acAmt').value;if(v>0){acPick=v;$$('#acPre [data-amt]').forEach(x=>x.setAttribute('aria-pressed',+x.dataset.amt===v))}});
