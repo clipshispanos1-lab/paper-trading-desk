@@ -52,6 +52,9 @@ svg.i{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-widt
 #gBox{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(780px,96vw);max-height:94vh;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 16px 48px rgba(0,0,0,.3);z-index:35;padding:14px 16px;display:grid;gap:10px}
 .ghead{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.ghead b{font-size:16px}.ghead .r{margin-left:auto;display:flex;gap:14px;align-items:center;font-size:13px}
 .gbar{height:6px;border-radius:3px;background:var(--hov);overflow:hidden}.gbar i{display:block;height:100%;background:var(--acc);transition:width .2s linear}.gbar.late i{background:var(--dn)}
+.gtools{display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap}.gt1{display:flex;gap:4px;flex-wrap:wrap}
+.gt1 button{border:1px solid var(--line);min-height:32px;font-size:12.5px;padding:0 9px}.gt1 button[aria-pressed=true]{background:var(--acc);color:#fff;border-color:var(--acc)}
+.gcv canvas{touch-action:manipulation}
 .gcv{position:relative;height:clamp(200px,40vh,360px);border:1px solid var(--line);border-radius:8px}.gcv canvas{position:absolute;inset:0;width:100%;height:100%}
 .gq{font-size:14px;font-weight:600;text-align:center}
 .gch{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.gch button{min-height:52px;justify-content:center;font-weight:800;font-size:15px;border:2px solid var(--line);border-radius:8px;flex-direction:column;gap:0;line-height:1.15}
@@ -381,7 +384,7 @@ table.t td button{border:1px solid var(--line);min-height:26px;font-size:12px}
   <div class="pane" id="lb"></div>
   <div class="pane" id="game"><div class="gintro" id="gIntro">
     <div><h3>Call the next move</h3>
-    <p>You see a real chart (name and dates hidden). Before the timer runs out, decide: <b>Buy</b> (price goes up), <b>Sell</b> (price goes down) or <b>Stay out</b>, and how much to bet. Then the next bars are revealed, you win or lose, and the game explains what the chart was telling you. Most money after all rounds wins. In a room, everyone plays the same charts at the same time.</p></div>
+    <p>You see a real chart (name and dates hidden). Analyse it with the tools above the chart: switch timeframes, draw trend lines and support / resistance levels, even sketch into the "?" area. Before the timer runs out, decide: <b>Buy</b> (price goes up), <b>Sell</b> (price goes down) or <b>Stay out</b>, and how much to bet. Then the next bars are revealed, you win or lose, and the game explains what the chart was telling you. Most money after all rounds wins. In a room, everyone plays the same charts at the same time.</p></div>
     <div class="gopts"><label class="ml">Rounds<select id="gRounds"><option>5</option><option selected>10</option><option>15</option></select></label>
       <label class="ml">Seconds per decision<select id="gSecs"><option>10</option><option selected>20</option><option>30</option></select></label>
       <label class="ml">Charts<select id="gSrc"><option value="mix">Mix of real markets</option><option value="crypto">Crypto and gold</option><option value="stocks">US stocks and indexes</option></select></label>
@@ -467,7 +470,12 @@ table.t td button{border:1px solid var(--line);min-height:26px;font-size:12px}
 <div id="gBox" role="dialog" aria-modal="true" aria-labelledby="gTitle" hidden>
   <div class="ghead"><b id="gTitle">Round 1 of 10</b><span class="mute" id="gWho"></span><div class="r"><span>Your money <b id="gBal">$10,000</b></span><button id="gMin" aria-label="Hide the game">Hide</button></div></div>
   <div class="gbar" id="gBarW"><i id="gBar" style="width:100%"></i></div>
+  <div class="gtools" id="gTools" role="toolbar" aria-label="Chart tools for this round">
+    <span class="gt1"><button data-gt="cross" aria-pressed="true" title="Crosshair">✛</button><button data-gt="trend" aria-pressed="false" title="Trend line: tap start, then end">╱ Trend line</button><button data-gt="hline" aria-pressed="false" title="Horizontal level">─ Level</button><button id="gClr" title="Remove your lines">Clear</button></span>
+    <span class="gt1" id="gTfs" aria-label="Timeframe"></span>
+  </div>
   <div class="gcv"><canvas id="gcv" aria-label="Chart for this round"></canvas></div>
+  <p class="mute" id="gHint" style="margin:-4px 0 0;font-size:12px;min-height:15px"></p>
   <div id="gPick">
     <p class="gq" id="gQ">What happens over the next bars?</p>
     <div class="gch"><button class="gb" data-dir="1" aria-pressed="false">▲ Buy<small>price goes up</small></button><button class="go" data-dir="0" aria-pressed="false">Stay out<small>no bet</small></button><button class="gs" data-dir="-1" aria-pressed="false">▼ Sell<small>price goes down</small></button></div>
@@ -1312,17 +1320,18 @@ $('#rCopy').onclick=()=>{try{navigator.clipboard.writeText(roomCode).then(()=>to
 
 /* ---------- mini-game: see a real chart with the name and dates hidden, call the next move before the timer runs out ----------
    Solo, or in a room where the host's app runs the game and everyone answers the same chart. */
-const G_BAL=10000,G_LEV=10,G_SHOW=80,G_NEXT=20;
+const G_BAL=10000,G_LEV=10,G_SHOW=80,G_NEXT=20,G_HIST=240;/* 240 bars of history per round, so bigger timeframes still show a real chart */
 const gName=()=>myName||'You';
 function gPool(src){return LIVE.filter(d=>src==='crypto'?!d.yh:src==='stocks'?!!d.yh:true)}
 /* pick a random moment from real history: downloaded data first (works offline), then live history, then the simulator */
 async function gRoundData(src){
   await manReady;const pool=gPool(src).sort(()=>Math.random()-.5);
-  for(const d of pool){const ps=packSets(d.s);if(!ps)continue;const ress=[60,1440,5,1].filter(r=>ps[r]&&ps[r][2]>=G_SHOW+G_NEXT+40);if(!ress.length)continue;
-    const res=ress[Math.floor(Math.random()*Math.min(3,ress.length))];try{const a=await pack(d.s,res),i=G_SHOW+Math.floor(Math.random()*(a.length-G_SHOW-G_NEXT));return{bars:a.slice(i-G_SHOW,i),hidden:a.slice(i,i+G_NEXT),meta:{s:d.s,n:d.n.split(' · ')[0],res}}}catch(e){}}
-  for(const d of pool){const m=mk[d.s];if(!m)continue;for(const [res,a] of [[60,m.tfc[60]],[1440,m.tfc[1440]],[1,m.c]]){if(a&&a.length>=G_SHOW+G_NEXT+5){const i=G_SHOW+Math.floor(Math.random()*(a.length-G_SHOW-G_NEXT));return{bars:a.slice(i-G_SHOW,i).map(c=>({...c})),hidden:a.slice(i,i+G_NEXT).map(c=>({...c})),meta:{s:d.s,n:d.n.split(' · ')[0],res}}}}}
-  const m=sims()[Math.floor(Math.random()*sims().length)],a=agg(m.c,5,false),i=G_SHOW+Math.floor(Math.random()*Math.max(1,a.length-G_SHOW-G_NEXT));
-  return{bars:a.slice(Math.max(0,i-G_SHOW),i).map(c=>({...c})),hidden:a.slice(i,i+G_NEXT).map(c=>({...c})),meta:{s:m.s,n:m.n+' (simulated)',res:5,sim:true}}}
+  const cut=(a,res,meta)=>{const i=G_HIST+Math.floor(Math.random()*(a.length-G_HIST-G_NEXT+1));return{bars:a.slice(i-G_HIST,i).map(c=>({...c})),hidden:a.slice(i,i+G_NEXT).map(c=>({...c})),meta:{...meta,res}}};
+  for(const d of pool){const ps=packSets(d.s);if(!ps)continue;const ress=[60,1440,5,1].filter(r=>ps[r]&&ps[r][2]>=G_HIST+G_NEXT+40);if(!ress.length)continue;
+    const res=ress[Math.floor(Math.random()*Math.min(3,ress.length))];try{return cut(await pack(d.s,res),res,{s:d.s,n:d.n.split(' · ')[0]})}catch(e){}}
+  for(const d of pool){const m=mk[d.s];if(!m)continue;for(const [res,a] of [[60,m.tfc[60]],[1440,m.tfc[1440]],[1,m.c]]){if(a&&a.length>=G_HIST+G_NEXT+5)return cut(a,res,{s:d.s,n:d.n.split(' · ')[0]})}}
+  const m=sims()[Math.floor(Math.random()*sims().length)];/* simulator: 1-minute candles */
+  return cut(m.c.slice(0,-1),1,{s:m.s,n:m.n+' (simulated)',sim:true})}
 /* what the chart was saying at decision time, and what happened next */
 function gInsight(bars,hidden){const cl=bars.map(c=>c.c),e9=ema(cl,9),e21=ema(cl,21),r=rsi(cl),L_=cl.length-1,last=cl[L_],prev=bars.slice(-21,-1);
   const hi20=Math.max(...prev.map(c=>c.h)),lo20=Math.min(...prev.map(c=>c.l)),up=e9[L_]>e21[L_],rs=r[L_],move=hidden.length?hidden[hidden.length-1].c/last-1:0,pct=move*100;
@@ -1345,10 +1354,10 @@ async function gameStart(opts){
 }
 async function gNext(){const g=game;if(!g||!g.host)return;g.i++;if(g.i>g.rounds){gEnd();return}
   g.phase='load';renderGame();const r=await gRoundData(g.src);if(game!==g)return;
-  Object.assign(g,{bars:r.bars,hidden:r.hidden,meta:r.meta,phase:'pick',rev:null,deadline:Date.now()+g.secs*1000});g.my.dir=null;for(const n in g.players)g.players[n].ans=null;
+  Object.assign(g,{bars:r.bars,hidden:r.hidden,meta:r.meta,res:r.meta.res,tfMul:1,draws:[],pend:null,tool:'cross',phase:'pick',rev:null,deadline:Date.now()+g.secs*1000});g.my.dir=null;for(const n in g.players)g.players[n].ans=null;
   if(role==='host')bcast(gPublic());clearTimeout(g.t);g.t=setTimeout(gReveal,g.secs*1000+150);renderGame()}
 /* what friends get: never the hidden future bars until the reveal */
-const gPublic=()=>({type:'game',ev:'round',i:game.i,rounds:game.rounds,secs:game.secs,bars:game.bars,deadline:game.deadline-Date.now(),board:gBoard()});
+const gPublic=()=>({type:'game',ev:'round',i:game.i,rounds:game.rounds,secs:game.secs,bars:game.bars,res:game.res,deadline:game.deadline-Date.now(),board:gBoard()});
 function gBoard(){return Object.entries(game.players).map(([n,p])=>({name:n,bal:p.bal,ans:!!p.ans})).sort((a,b)=>b.bal-a.bal)}
 function gAnswer(n,dir,size){const g=game;if(!g||g.phase!=='pick')return;dir=[1,0,-1].includes(+dir)?+dir:0;size=[10,25,50].includes(+size)?+size:25;
   if(!g.players[n])g.players[n]={bal:G_BAL,ans:null,hist:[]};g.players[n].ans={dir,size};
@@ -1368,7 +1377,7 @@ function gameQuit(){if(game&&game.host&&role==='host')bcast({type:'game',ev:'sto
 /* friend side: the host's messages drive the view */
 const gCleanBoard=b=>Array.isArray(b)?b.slice(0,20).map(r=>({name:String(r.name).slice(0,24),bal:+r.bal||0,ans:!!r.ans})):null;
 function gOnMsg(d){if(role!=='guest')return;if(d.board)d.board=gCleanBoard(d.board);
-  if(d.ev==='round'){if(!Array.isArray(d.bars))return;const keepSize=game&&game.my?game.my.size:25;game={host:false,i:+d.i,rounds:+d.rounds,secs:+d.secs,bars:d.bars.filter(okc),hidden:[],phase:'pick',deadline:Date.now()+(+d.deadline||0),board:d.board||[],my:{dir:null,size:keepSize},shown:game?game.shown:true,rev:null};renderGame()}
+  if(d.ev==='round'){if(!Array.isArray(d.bars))return;const keepSize=game&&game.my?game.my.size:25;game={host:false,i:+d.i,rounds:+d.rounds,secs:+d.secs,bars:d.bars.filter(okc),res:[1,5,60,1440].includes(+d.res)?+d.res:60,tfMul:1,draws:[],tool:'cross',hidden:[],phase:'pick',deadline:Date.now()+(+d.deadline||0),board:d.board||[],my:{dir:null,size:keepSize},shown:game?game.shown:true,rev:null};renderGame()}
   else if(!game)return;
   else if(d.ev==='ans'){game.board=gCleanBoard(d.board)||game.board;renderGame()}
   else if(d.ev==='reveal'&&d.rev){game.hidden=(d.rev.hidden||[]).filter(okc);
@@ -1381,21 +1390,62 @@ function gChoose(dir,size){const g=game;if(!g||g.phase!=='pick')return;if(dir!=n
   if(g.host)gAnswer(gName(),g.my.dir,g.my.size);else act('gameAns',{i:g.i,dir:g.my.dir,size:g.my.size});renderGame()}
 /* drawing the round's chart; the future part is a shaded "?" until the reveal, then it animates in */
 const gcv=$('#gcv'),gcx=gcv.getContext('2d');
-function drawGame(){const g=game;if(!g||$('#gBox').hidden)return;const W=gcv.clientWidth,H=gcv.clientHeight,dp=Math.min(2,devicePixelRatio||1);if(!W||!H)return;
+/* timeframes you can switch to in a round, as multiples of the round's own candle size */
+const GMUL={1:[1,5,15],5:[1,3,12],60:[1,4,24],1440:[1,7]};
+const tfName=n=>(TFS.find(x=>x[0]===n)||[0,n>=1440?n/1440+'D':n>=60?n/60+'h':n+'m'])[1];
+/* the candles to show for the chosen timeframe: up to G_SHOW of history, then the future slots */
+function gSeries(g){const rev=g.phase==='reveal'||g.phase==='end',nShow=rev&&g.hidden.length?Math.min(g.hidden.length,Math.ceil((performance.now()-(g.anim||0))/45)):0;
+  const mul=g.tfMul||1,n=(g.res||60)*mul,A=a=>mul===1?a:agg(a,n,true);
+  const vis=A(g.bars),nv=vis.length,all=nShow?A(g.bars.concat(g.hidden.slice(0,nShow))):vis,full=rev?A(g.bars.concat(g.hidden)):vis;
+  const win=Math.min(G_SHOW,nv),start=nv-win,futSlots=Math.max(2,Math.ceil(G_NEXT/mul)+(mul>1?1:0));
+  return{all,full,nv,win,start,futSlots,n,rev,nShow}}
+function drawGame(){const g=game;if(!g||$('#gBox').hidden||!g.bars||!g.bars.length)return;const W=gcv.clientWidth,H=gcv.clientHeight,dp=Math.min(2,devicePixelRatio||1);if(!W||!H)return;
   if(gcv.width!==Math.round(W*dp)||gcv.height!==Math.round(H*dp)){gcv.width=Math.round(W*dp);gcv.height=Math.round(H*dp)}
   gcx.setTransform(dp,0,0,dp,0,0);gcx.clearRect(0,0,W,H);if(!CC){CC={};COLS.forEach(k=>CC[k]=col(k))}const C=CC;
-  const rev=g.phase==='reveal'||g.phase==='end',nShow=rev&&g.hidden.length?Math.min(g.hidden.length,Math.ceil((performance.now()-(g.anim||0))/45)):0;
-  const all=g.bars.concat(g.hidden.slice(0,rev?nShow:0)),slots=G_SHOW+G_NEXT,cw=W/slots,X=i=>(i+.5)*cw;if(!all.length)return;
-  let hi=-1e15,lo=1e15;for(const c of (rev?g.bars.concat(g.hidden):g.bars)){if(c.h>hi)hi=c.h;if(c.l<lo)lo=c.l}const pd=(hi-lo)*.08||1;hi+=pd;lo-=pd;const Y=p=>8+(hi-p)/(hi-lo)*(H-16);
-  const x0=G_SHOW*cw;gcx.fillStyle=C.grid;gcx.fillRect(x0,0,W-x0,H);
-  if(!rev||nShow<g.hidden.length){gcx.fillStyle=C.mute;gcx.font='bold 28px system-ui,sans-serif';gcx.textAlign='center';gcx.textBaseline='middle';if(!rev)gcx.fillText('?',x0+(W-x0)/2,H/2);gcx.textAlign='left'}
+  const S=gSeries(g),{all,start,nv,n}=S,AXW=58,pw=W-AXW,slots=S.win+S.futSlots,cw=pw/slots,X=k=>(k-start+.5)*cw;
+  let hi=-1e15,lo=1e15;for(const c of S.full.slice(start)){if(c.h>hi)hi=c.h;if(c.l<lo)lo=c.l}const pd=(hi-lo)*.08||1;hi+=pd;lo-=pd;
+  const Y=p=>8+(hi-p)/(hi-lo)*(H-16),PY=y=>hi-(y-8)/(H-16)*(hi-lo);
+  /* time <-> x for drawings, so lines stay put when you change timeframe */
+  const LA=all.length-1,ti=t=>{if(t>=all[LA].t)return LA+(t-all[LA].t)/n;if(t<=all[0].t)return(t-all[0].t)/n;let a=0,b=LA;while(b-a>1){const h=(a+b)>>1;if(all[h].t<=t)a=h;else b=h}return a+(t-all[a].t)/Math.max(1,all[b].t-all[a].t)};
+  const it=k=>{if(k>=LA)return all[LA].t+(k-LA)*n;if(k<=0)return all[0].t+k*n;const a=Math.floor(k);return all[a].t+(k-a)*(all[a+1].t-all[a].t)};
+  g.L={pw,X,Y,PY,xt:t=>X(ti(t)),tx:x=>it(x/cw-.5+start)};
+  /* price grid and axis */
+  const stp=nice((hi-lo)/Math.max(3,Math.floor(H/50)));gcx.font='11px system-ui,sans-serif';gcx.textBaseline='middle';gcx.strokeStyle=C.grid;gcx.fillStyle=C.mute;gcx.beginPath();
+  for(let p=Math.ceil(lo/stp)*stp;p<=hi;p+=stp){const y=Math.round(Y(p))+.5;gcx.moveTo(0,y);gcx.lineTo(pw,y);gcx.fillText(f2(p,stp<1?2:0),pw+6,y)}gcx.stroke();
+  const x0=X(nv-1)+cw/2;gcx.fillStyle=C.grid;gcx.fillRect(x0,0,pw-x0,H);
+  if(!S.rev){gcx.fillStyle=C.mute;gcx.font='bold 28px system-ui,sans-serif';gcx.textAlign='center';gcx.fillText('?',x0+(pw-x0)/2,H/2);gcx.textAlign='left';gcx.font='11px system-ui,sans-serif'}
+  gcx.save();gcx.beginPath();gcx.rect(0,0,pw,H);gcx.clip();
   const bw=Math.max(1,cw*.66);
-  for(const up of [true,false]){gcx.strokeStyle=gcx.fillStyle=up?C.up:C.dn;gcx.beginPath();all.forEach((c,i)=>{if((c.c>=c.o)!==up)return;const x=Math.round(X(i))+.5;gcx.moveTo(x,Y(c.h));gcx.lineTo(x,Y(c.l))});gcx.stroke();
-    all.forEach((c,i)=>{if((c.c>=c.o)!==up)return;const y1=Y(Math.max(c.o,c.c)),y2=Y(Math.min(c.o,c.c));gcx.fillRect(X(i)-bw/2,y1,bw,Math.max(1,y2-y1))})}
-  const cl=all.map(c=>c.c),ln=(a,k)=>{gcx.strokeStyle=k;gcx.lineWidth=1.4;gcx.beginPath();a.forEach((v,i)=>i?gcx.lineTo(X(i),Y(v)):gcx.moveTo(X(i),Y(v)));gcx.stroke();gcx.lineWidth=1};ln(ema(cl,9),C.e1);ln(ema(cl,21),C.e2);
-  const entry=g.bars[g.bars.length-1].c,ye=Y(entry);gcx.strokeStyle=C.mute;gcx.setLineDash([4,4]);gcx.beginPath();gcx.moveTo(x0,0);gcx.lineTo(x0,H);gcx.moveTo(0,ye);gcx.lineTo(W,ye);gcx.stroke();gcx.setLineDash([]);
-  gcx.font='11px system-ui,sans-serif';gcx.fillStyle=C.mute;gcx.textBaseline='top';gcx.fillText('now',x0+4,4);gcx.fillText('EMA 9',6,4);gcx.fillStyle=C.e2;gcx.fillText('EMA 21',46,4);
-  if(rev&&nShow<g.hidden.length)requestAnimationFrame(drawGame)}
+  for(const up of [true,false]){gcx.strokeStyle=gcx.fillStyle=up?C.up:C.dn;gcx.beginPath();for(let k=start;k<all.length;k++){const c=all[k];if((c.c>=c.o)!==up)continue;const x=Math.round(X(k))+.5;gcx.moveTo(x,Y(c.h));gcx.lineTo(x,Y(c.l))}gcx.stroke();
+    for(let k=start;k<all.length;k++){const c=all[k];if((c.c>=c.o)!==up)continue;const y1=Y(Math.max(c.o,c.c)),y2=Y(Math.min(c.o,c.c));gcx.fillRect(X(k)-bw/2,y1,bw,Math.max(1,y2-y1))}}
+  const cl=all.map(c=>c.c),ln=(a,k)=>{gcx.strokeStyle=k;gcx.lineWidth=1.4;gcx.beginPath();for(let i=start;i<a.length;i++){i>start?gcx.lineTo(X(i),Y(a[i])):gcx.moveTo(X(i),Y(a[i]))}gcx.stroke();gcx.lineWidth=1};ln(ema(cl,9),C.e1);ln(ema(cl,21),C.e2);
+  const entry=g.bars[g.bars.length-1].c,ye=Y(entry);gcx.strokeStyle=C.mute;gcx.setLineDash([4,4]);gcx.beginPath();gcx.moveTo(x0,0);gcx.lineTo(x0,H);gcx.moveTo(0,ye);gcx.lineTo(pw,ye);gcx.stroke();gcx.setLineDash([]);
+  /* your lines */
+  const dot=(x,y)=>{gcx.fillStyle=C.panel;gcx.beginPath();gcx.arc(x,y,3.5,0,7);gcx.fill();gcx.stroke()};
+  const shape=o=>{gcx.strokeStyle=C.acc;gcx.lineWidth=1.8;if(o.type==='hline'){const y=Y(o.a.p);gcx.beginPath();gcx.moveTo(0,y);gcx.lineTo(pw,y);gcx.stroke()}else{const xa=g.L.xt(o.a.t),ya=Y(o.a.p),xb=g.L.xt(o.b.t),yb=Y(o.b.p);gcx.beginPath();gcx.moveTo(xa,ya);gcx.lineTo(xb,yb);gcx.stroke();dot(xa,ya);dot(xb,yb)}gcx.lineWidth=1};
+  (g.draws||[]).forEach(shape);
+  const hv=g.hov&&g.hov.x<pw?{t:g.L.tx(g.hov.x),p:PY(g.hov.y)}:null;if(g.pend&&hv)shape({type:'trend',a:g.pend,b:hv});
+  if(g.hov&&g.hov.x<pw){gcx.strokeStyle=C.mute;gcx.setLineDash([3,3]);gcx.beginPath();gcx.moveTo(g.hov.x,0);gcx.lineTo(g.hov.x,H);gcx.moveTo(0,g.hov.y);gcx.lineTo(pw,g.hov.y);gcx.stroke();gcx.setLineDash([])}
+  gcx.restore();
+  (g.draws||[]).filter(o=>o.type==='hline').forEach(o=>{const y=Y(o.a.p);gcx.fillStyle=C.acc;gcx.fillRect(pw+1,y-9,AXW-2,18);gcx.fillStyle='#fff';gcx.fillText(f2(o.a.p),pw+5,y+1)});
+  if(g.hov&&g.hov.x<pw){gcx.fillStyle=C.ink;gcx.fillRect(pw+1,g.hov.y-9,AXW-2,18);gcx.fillStyle=C.bg;gcx.fillText(f2(PY(g.hov.y)),pw+5,g.hov.y+1)}
+  gcx.textBaseline='top';gcx.fillStyle=C.mute;gcx.fillText(`${tfName(n)} candles · now`,Math.min(x0+4,pw-110),4);gcx.fillStyle=C.e1;gcx.fillText('EMA 9',6,4);gcx.fillStyle=C.e2;gcx.fillText('EMA 21',46,4);
+  if(S.rev&&S.nShow<g.hidden.length)requestAnimationFrame(drawGame)}
+/* drawing on the game chart: trend line (two taps) or level (one tap); lines are yours only and clear each round */
+const gpt=e=>{const r=gcv.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top}};
+let gRaf=0;const gRedraw=()=>{if(!gRaf)gRaf=requestAnimationFrame(()=>{gRaf=0;drawGame()})};
+gcv.addEventListener('pointermove',e=>{if(!game)return;game.hov=gpt(e);gRedraw()});
+gcv.addEventListener('pointerleave',()=>{if(game){game.hov=null;gRedraw()}});
+gcv.addEventListener('pointerup',e=>{const g=game;if(!g||!g.L)return;const p=gpt(e);if(p.x>g.L.pw)return;const at={t:g.L.tx(p.x),p:r2(g.L.PY(p.y))};g.draws=g.draws||[];
+  if(g.tool==='trend'){if(!g.pend){g.pend=at;gHint('Now tap where the line should end')}else{g.draws.push({type:'trend',a:g.pend,b:at});g.pend=null;gTool('cross')}}
+  else if(g.tool==='hline'){g.draws.push({type:'hline',a:at});gTool('cross')}gRedraw()});
+function gHint(t){$('#gHint').textContent=t||''}
+function gTool(t){if(!game)return;game.tool=t;game.pend=null;$$('#gTools [data-gt]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.gt===t));gcv.style.cursor=t==='cross'?'crosshair':'copy';
+  gHint({trend:'Tap the start of the line, then the end (draw into the "?" area to sketch your prediction)',hline:'Tap a price to mark a support or resistance level'}[t]||'')}
+$('#gTools').addEventListener('click',e=>{const t=e.target.closest('[data-gt]'),m=e.target.closest('[data-gm]');if(!game)return;
+  if(t)gTool(t.dataset.gt===game.tool&&t.dataset.gt!=='cross'?'cross':t.dataset.gt);
+  if(e.target.closest('#gClr')){game.draws=[];game.pend=null;gTool('cross')}
+  if(m){game.tfMul=+m.dataset.gm;$$('#gTfs [data-gm]').forEach(b=>b.setAttribute('aria-pressed',b===m))}gRedraw()});
 function renderGame(){
   const g=game,box=$('#gBox'),shade=$('#gShade');
   if(!g){box.hidden=shade.hidden=true;$('#gIntro').hidden=false;$('#gRes').innerHTML='';gBest();return}
@@ -1405,6 +1455,8 @@ function renderGame(){
   if(!open)return;
   const me=g.host?g.players[gName()]:(g.board||[]).find(r=>r.name===gName()),bal=me?me.bal:G_BAL;
   $('#gTitle').textContent=g.phase==='end'?'Final results':`Round ${Math.min(g.i,g.rounds)} of ${g.rounds}`;$('#gBal').textContent=usd(bal);
+  const mults=GMUL[g.res]||[1],tfh=mults.map(m=>`<button data-gm="${m}" aria-pressed="${m===(g.tfMul||1)}" title="Show ${tfName((g.res||60)*m)} candles">${tfName((g.res||60)*m)}</button>`).join('');
+  if($('#gTfs').innerHTML!==tfh)$('#gTfs').innerHTML=tfh;$('#gTools').hidden=g.phase==='load';$$('#gTools [data-gt]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.gt===(g.tool||'cross')));
   const board=g.host?gBoard():(g.board||[]);$('#gWho').textContent=role?board.map(r=>`${r.name}${g.phase==='pick'?(r.ans?' ✓':' …'):''}`).join(' · '):'';
   $('#gPick').hidden=g.phase!=='pick';$('#gRev').hidden=g.phase!=='reveal'&&g.phase!=='end';$('#gBarW').hidden=g.phase!=='pick';
   if(g.phase==='load'){$('#gPick').hidden=false;$('#gQ').textContent='Loading a chart…';$$('.gch button').forEach(b=>b.disabled=true)}
@@ -1486,7 +1538,7 @@ $('#acGo').onclick=()=>{const v=Math.round(acPick);if(!(v>=100&&v<=1e8)){toast('
 const CFG_OK={fee:['none','low','typical'],slip:['off','real','rough']};
 function setCfg(){const c={fee:$('#cfFee').value,slip:$('#cfSlip').value};cfg.sound=$('#cfSound').checked;act('cfg',c);saveState()}
 ['#cfFee','#cfSlip','#cfSound'].forEach(id=>$(id).addEventListener('change',setCfg));
-document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeMenu();pend=null;meas=null;selO=null;setTool('cross');return}
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeMenu();pend=null;meas=null;selO=null;setTool('cross');if(game&&game.tool){gTool('cross');gRedraw()}return}
   if(e.target.matches('input,select,textarea')||e.ctrlKey||e.metaKey||e.altKey)return;const k=e.key.toLowerCase();
   /* while the mini-game is open, B / S / X answer the round instead of trading */
   if(game&&!$('#gBox').hidden){if(game.phase==='pick'){if(k==='b')gChoose(1,null);else if(k==='s')gChoose(-1,null);else if(k==='x')gChoose(0,null)}return}
