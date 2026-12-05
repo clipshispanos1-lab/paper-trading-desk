@@ -160,7 +160,7 @@ label{display:grid;gap:3px;font-size:12px;color:var(--mute)}
 #go.b{background:var(--acc)}#go.s{background:var(--dn)}
 .err{color:var(--dn);font-size:12px;margin:0}
 .hint{font-size:12px;color:var(--mute);margin:0}
-.mypos{font-size:12px;display:flex;justify-content:space-between;align-items:center;gap:8px;background:var(--hov);border-radius:4px;padding:4px 4px 4px 10px}
+.mypos{font-size:12px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;background:var(--hov);border-radius:4px;padding:4px 4px 4px 10px}
 .mypos button{border:1px solid var(--line);min-height:28px}
 /* right rail */
 .rail{display:flex;flex-direction:column;align-items:center;gap:4px;padding:6px 0;border-left:1px solid var(--line)}
@@ -326,7 +326,7 @@ table.t td button{border:1px solid var(--line);min-height:26px;font-size:12px}
         <div class="sum" id="sum"></div>
         <button id="go" class="b">Buy</button>
         <p class="err" id="err" role="alert"></p>
-        <div class="mypos" id="mypos" hidden><span id="myposT"></span><button id="myclose">Close</button></div>
+        <div class="mypos" id="mypos" hidden><span id="myposT"></span><span style="display:flex;gap:4px"><button data-prot="sl" title="Add or move the stop-loss (then drag its line on the chart)">+ Stop-loss</button><button data-prot="tp" title="Add or move the take-profit">+ Take-profit</button><button id="myclose">Close</button></span></div>
         <p class="hint">Click a price box, then click the chart to fill it in. Keys: B buy, S sell, Space pauses the simulator, Esc cancels a drawing.</p>
       </div>
     </div>
@@ -421,7 +421,7 @@ table.t td button{border:1px solid var(--line);min-height:26px;font-size:12px}
   <h4>KEYBOARD</h4>
   <table class="keys"><tr><td><kbd>B</kbd></td><td>Buy at market (ticket quantity)</td></tr><tr><td><kbd>S</kbd></td><td>Sell or short at market</td></tr><tr><td><kbd>Space</kbd></td><td>Pause or play (simulator, or replay)</td></tr><tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>Scroll the chart; keep going right for empty space to sketch your prediction (in replay, → is next bar and Shift + → scrolls)</td></tr><tr><td><kbd>End</kbd></td><td>Back to the latest candle</td></tr><tr><td><kbd>Esc</kbd></td><td>Cancel a drawing, a selected order or a menu</td></tr><tr><td><kbd>?</kbd></td><td>This help</td></tr></table>
   <h4>MOUSE AND TOUCH</h4>
-  <ul class="tips"><li>Drag the chart left or right (or use ◀ ▶ below it). Drag past the latest candle to get empty space on the right, then draw a trend line, zone or measure there to sketch what you expect next. Scroll to zoom.</li><li>Drag a stop-loss, take-profit or limit line to move the order. On a phone: tap the line, then tap the new price.</li><li>Click a price box in the order ticket, then click the chart to fill it in.</li><li>Arrows on the chart mark your buys (green) and sells (red).</li></ul>
+  <ul class="tips"><li>Drag the chart left or right (or use ◀ ▶ below it). Drag past the latest candle to get empty space on the right, then draw a trend line, zone or measure there to sketch what you expect next. Scroll to zoom.</li><li>Open position? Drag the <b>SL</b> or <b>TP</b> button on its chart line up or down to place a stop-loss or take-profit (or tap it for a default 2 : 1 setup). Each order line shows what you'd make or lose if it fills; ✕ cancels it.</li><li>Drag a stop-loss, take-profit or limit line to move the order. On a phone: tap the line, then tap the new price.</li><li>Click a price box in the order ticket, then click the chart to fill it in.</li><li>Arrows on the chart mark your buys (green) and sells (red).</li></ul>
   <h4>ON A COMPUTER</h4>
   <ul class="tips"><li>For live stock prices on Windows, get the desktop version: <a href="Paper%20Trading%20Desk.zip">download the zip</a>, unzip it and double-click "Start Trading Desk.bat".</li></ul>
   <h4>WITH FRIENDS</h4>
@@ -754,7 +754,20 @@ function place(force){
 }
 function closeNow(s,who,tag){const P=pos[s];if(!P)return;if(!mk[s]){note(`${s} has no live price right now${OFFLINE?' (offline)':''}, so it can't be closed yet. It stays open at its last price.`);return}orders=orders.filter(o=>!(o.s===s&&o.reduce));fill(s,-Math.sign(P.q),Math.abs(P.q),mktPx(mk[s].price,-Math.sign(P.q),Math.abs(P.q)),tag||'Closed',who)}
 const closePos=s=>act('close',{s});
-const OWN_ACTS=['place','close','cancel','modify','reset'];
+const OWN_ACTS=['place','close','cancel','modify','reset','protect'];
+/* stop-loss / take-profit for a position that is already open (the SL / TP buttons on its chart line) */
+function protectNow(s,kind,price,who){const P=pos[s],m=mk[s];price=r2(+price);if(!P||!m)return'There is no open position on this symbol to protect.';if(!(price>0))return'Pick a price on the chart.';
+  const long=P.q>0,isSL=kind==='sl';
+  if(isSL&&(long?price>=m.price:price<=m.price))return long?'A stop-loss for a long must be below the current price.':'A stop-loss for a short must be above the current price.';
+  if(!isSL&&(long?price<=m.price:price>=m.price))return long?'A take-profit for a long must be above the current price.':'A take-profit for a short must be below the current price.';
+  const tag=isSL?'Stop-loss':'Take-profit',ex=orders.find(o=>o.s===s&&o.reduce&&o.tag===tag);
+  if(ex){ex.price=price;ex.qty=Math.abs(P.q)}
+  else{const other=orders.find(o=>o.s===s&&o.reduce&&o.tag!==tag),grp=other&&other.grp||oid++;if(other&&!other.grp)other.grp=grp;/* linked: when one fills, the other cancels */
+    orders.push({id:oid++,s,side:long?-1:1,qty:Math.abs(P.q),type:isSL?'stop':'limit',price,reduce:true,grp,tag,by:who});if(isSL&&orders.some(o=>o.s===s&&o.reduce&&o.tag==='Take-profit'))bracketUsed=true;if(!isSL&&orders.some(o=>o.s===s&&o.reduce&&o.tag==='Stop-loss'))bracketUsed=true}
+  const pnl=(price-P.avg)*Math.abs(P.q)*(long?1:-1);note(`${role?who+' · ':''}${tag} ${ex?'moved':'set'} at $${f2(price)} (${sg(pnl)} if hit)`);return null}
+/* a sensible first price: 1.5 average ranges away for a stop, 3 for a target (a 2 : 1 reward-to-risk) */
+function protectDefault(s,kind){const m=mk[s],P=pos[s];if(!m||!P)return 0;const a=atrOf(m)||m.price*.004,dir=P.q>0?1:-1;return r2(kind==='sl'?m.price-dir*1.5*a:m.price+dir*3*a)}
+function protect(s,kind,price){const err=act('protect',{s,kind,price:price||protectDefault(s,kind)});if(err){toast(err);$('#err').textContent=err}dirty=true;ui()}
 function doAct(x){
   const w=String(x.who||'Someone').slice(0,24);let err=null;
   /* compete room: trading actions touch only the player's own account; a reset keeps the shared market */
@@ -769,6 +782,7 @@ function doAct(x){
     case'alertAdd':if(+x.p>0&&mk[x.s]){alerts.push({id:oid++,s:x.s,p:r2(+x.p),by:w});note(`${role?w+' · ':''}Alert set: ${x.s} crossing $${f2(+x.p)}`)}break;
     case'alertDel':alerts=alerts.filter(o=>o.id!==+x.id);break;
     case'draw':{const o=cleanDraw(x.o);if(o&&mk[x.s])(draws[x.s]||(draws[x.s]=[])).push(o);break}
+    case'protect':err=protectNow(x.s,x.kind==='tp'?'tp':'sl',x.price,w);break;
     case'modify':{const o=orders.find(q=>q.id===+x.id),p=r2(+x.price);if(o&&p>0){o.price=p;note(`${role?w+' · ':''}${o.tag} moved to $${f2(p)}`)}break}
     case'undo':{const a=draws[x.s];if(a)a.pop();break}
     case'clear':draws[x.s]=[];break;
@@ -998,11 +1012,20 @@ function draw(){
     const txt=`${sn(dp_)} (${sn(dp_/meas.a.p*100)}%)  ·  ${Math.round(Math.abs(ti(b.t)-ti(meas.a.t)))} bars`,tw=cx.measureText(txt).width+16,bx=Math.min(pw-tw-4,Math.max(4,(x1+x2)/2-tw/2)),by=Math.max(top+2,Math.min(y1,y2)-28);cx.fillStyle=k;cx.fillRect(bx,by,tw,22);cx.fillStyle='#fff';cx.fillText(txt,bx+8,by+11)}}
   cx.restore();
   // horizontal tags: hlines, alerts, orders, position, last price
-  const tag=(p,color,text,dash,axis)=>{const y=Math.round(Y(p))+.5;if(y<top-2||y>pb+2)return;cx.strokeStyle=color;cx.setLineDash(dash);cx.beginPath();cx.moveTo(0,y);cx.lineTo(pw,y);cx.stroke();cx.setLineDash([]);if(text){const tw=cx.measureText(text).width+12,x=Math.max(4,pw-tw-8);cx.fillStyle=color;cx.fillRect(x,y-10,tw,20);cx.fillStyle='#fff';cx.fillText(text,x+6,y+1)}if(axis){cx.fillStyle=color;cx.fillRect(pw+1,y-10,AX-2,20);cx.fillStyle='#fff';cx.fillText(f2(p,2),pw+8,y+1)}};
+  const tag=(p,color,text,dash,axis)=>{const y=Math.round(Y(p))+.5;if(y<top-2||y>pb+2)return;cx.strokeStyle=color;cx.setLineDash(dash);cx.beginPath();cx.moveTo(0,y);cx.lineTo(pw,y);cx.stroke();cx.setLineDash([]);let box=null;if(text){const tw=cx.measureText(text).width+12,x=Math.max(4,pw-tw-8);cx.fillStyle=color;cx.fillRect(x,y-10,tw,20);cx.fillStyle='#fff';cx.fillText(text,x+6,y+1);box={x,tw,y}}if(axis){cx.fillStyle=color;cx.fillRect(pw+1,y-10,AX-2,20);cx.fillStyle='#fff';cx.fillText(f2(p,2),pw+8,y+1)}return box};
+  L.hd=[];/* clickable bits on the chart: SL / TP buttons and ✕ to cancel an order */
+  const btn=(x,y,w,label,color,h)=>{cx.fillStyle=color;cx.fillRect(x,y-10,w,20);cx.fillStyle='#fff';cx.textAlign='center';cx.fillText(label,x+w/2,y+1);cx.textAlign='left';L.hd.push({...h,x0:x,x1:x+w,y0:y-10,y1:y+10})};
+  const P0=pos[m.s],pnlAt=(price,q)=>P0?(price-P0.avg)*Math.min(q,Math.abs(P0.q))*Math.sign(P0.q):null;
   if(showDraw)dr.filter(o=>o.type==='hline').forEach(o=>tag(o.a.p,C.acc,'',[],true));
   alerts.filter(a=>a.s===m.s&&!a.done).forEach(a=>tag(a.p,C.org,'Alert '+f2(a.p),[4,3]));
-  orders.filter(o=>o.s===m.s).forEach(o=>{const dg=dragO&&dragO.id===o.id&&dragO.p,p=dg||o.price,sel=o.id===selO||!!dg;if(sel)cx.lineWidth=2;tag(p,o.tag==='Stop-loss'?C.dn:o.tag==='Take-profit'?C.up:C.acc,`${sel?'↕ ':''}${o.tag} ${o.side>0?'buy':'sell'} ${qs(o.qty)} @ ${f2(p)}`,sel?[]:[2,3],sel);cx.lineWidth=1});
-  const P=pos[m.s];if(P){const u=(m.price-P.avg)*P.q;tag(P.avg,u>=0?C.up:C.dn,`${P.q>0?'Long':'Short'} ${qs(P.q)} @ ${f2(P.avg)}   ${sg(u)}`,[6,3])}
+  orders.filter(o=>o.s===m.s).forEach(o=>{const dg=dragO&&dragO.id===o.id&&dragO.p,p=dg||o.price,sel=o.id===selO||!!dg,col=o.tag==='Stop-loss'?C.dn:o.tag==='Take-profit'?C.up:C.acc;if(sel)cx.lineWidth=2;
+    const pl=o.reduce?pnlAt(p,o.qty):null,eq=equity();/* like TradingView: what you'd make or lose if this order fills */
+    const b=tag(p,col,`${sel?'↕ ':''}${pw<520?(o.tag==='Stop-loss'?'SL':o.tag==='Take-profit'?'TP':o.tag):o.tag} ${qs(o.qty)} @ ${f2(p)}${pl!=null?`  ${sg(pl)}${pw<520?'':` (${sn(pl/eq*100,2)}%)`}`:''}      `,sel?[]:[2,3],sel);cx.lineWidth=1;
+    if(b)btn(b.x+b.tw-20,b.y,20,'✕','rgba(0,0,0,.35)',{kind:'x',id:o.id})});
+  const P=pos[m.s];if(P){const u=(m.price-P.avg)*P.q,b=tag(P.avg,u>=0?C.up:C.dn,`${P.q>0?'Long':'Short'} ${qs(P.q)} @ ${f2(P.avg)}   ${sg(u)}`,[6,3]);
+    if(b){btn(b.x-62,b.y,28,'SL',C.dn,{kind:'sl',s:m.s});btn(b.x-31,b.y,28,'TP',C.up,{kind:'tp',s:m.s})}}
+  /* dragging a new stop or target out of the SL / TP button */
+  if(dragNew&&dragNew.p){const isSL=dragNew.kind==='sl',pl=pnlAt(dragNew.p,P0?Math.abs(P0.q):0);cx.lineWidth=2;tag(dragNew.p,isSL?C.dn:C.up,`${isSL?'Stop-loss':'Take-profit'} @ ${f2(dragNew.p)}${pl!=null?`  ${sg(pl)} (${sn(pl/equity()*100,2)}%)`:''}`,[],true);cx.lineWidth=1}
   { const y=Y(m.price),L_=all[all.length-1],k=L_.c>=L_.o?C.up:C.dn;if(y>top-20&&y<pb+20){const yy=Math.min(pb-16,Math.max(top+14,y));cx.strokeStyle=k;cx.setLineDash([1,2]);cx.beginPath();cx.moveTo(0,Math.round(y)+.5);cx.lineTo(pw,Math.round(y)+.5);cx.stroke();cx.setLineDash([]);cx.fillStyle=k;cx.fillRect(pw+1,yy-15,AX-2,30);cx.fillStyle='#fff';cx.fillText(f2(m.price),pw+8,yy-6);cx.globalAlpha=.85;cx.fillText(countdown(m,n),pw+8,yy+7);cx.globalAlpha=1} }
   // RSI
   if(ind.rsi){const rt=pb+6,rh=mb-rt-6,RY=v=>rt+(100-v)/100*rh,r=IX.R||rsi(cls);cx.strokeStyle=C.line;cx.beginPath();cx.moveTo(0,pb+.5);cx.lineTo(W,pb+.5);cx.stroke();
@@ -1033,18 +1056,26 @@ const hint=t=>{const h=$('#hint2');h.hidden=!t;h.textContent=t||''};
 function setTool(t){tool=t;pend=null;if(t!=='measure'&&meas&&!meas.b)meas=null;$$('[data-tool]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.tool===t));cv.style.cursor=t==='cross'?'crosshair':'copy';
   hint({trend:'Click the start, then the end of the trend line',hline:'Click a price to place a horizontal line',rect:'Click one corner, then the opposite corner',measure:'Click a start point, then an end point',pickbar:'Click the bar where the replay should start (Esc to cancel)'}[t]);dirty=true}
 /* orders on the chart: drag a stop / target / limit line to move it, or tap it and then tap the new price */
-let dragO=null,selO=null;
+let dragO=null,selO=null,dragNew=null,hdDown=null;
+const hitHd=p=>(L.hd||[]).find(h=>p.x>=h.x0&&p.x<=h.x1&&p.y>=h.y0&&p.y<=h.y1);
 const nearOrder=y=>L.Y?orders.filter(o=>o.s===cur.s).find(o=>Math.abs(L.Y(o.price)-y)<8):null;
 function moveOrder(id,price){const o=orders.find(q=>q.id===id);if(!o||!(price>0))return;if(role==='guest')o.price=price;act('modify',{id,price});dirty=true}
 cv.addEventListener('pointerdown',e=>{const p=pt(e);
+  /* SL / TP buttons on the position line (drag them to a price, or tap for a default) and ✕ on order lines */
+  const h=tool==='cross'&&hitHd(p);if(h){hdDown=h;if(h.kind!=='x'){dragNew={kind:h.kind,s:h.s,y:p.y,moved:false,p:null};try{cv.setPointerCapture(e.pointerId)}catch(err){}}e.preventDefault();return}
   if(tool==='cross'&&L.G&&p.x<L.G.pw&&p.y<L.G.pb){const o=nearOrder(p.y);if(o){dragO={id:o.id,y:p.y,moved:false};try{cv.setPointerCapture(e.pointerId)}catch(err){}return}}
   drag={...p,off,moved:false}});
 cv.addEventListener('pointermove',e=>{hov=pt(e);
+  if(dragNew){if(Math.abs(hov.y-dragNew.y)>4)dragNew.moved=true;if(dragNew.moved)dragNew.p=r2(L.PY(hov.y));dirty=true;return}
+  if(!drag&&!dragO&&tool==='cross'&&hitHd(hov)){cv.style.cursor='pointer';dirty=true;return}
   if(dragO){if(Math.abs(hov.y-dragO.y)>3)dragO.moved=true;if(dragO.moved)dragO.p=r2(L.PY(hov.y));dirty=true;return}
   if(tool==='cross'&&!drag&&L.G)cv.style.cursor=hov.x<L.G.pw&&nearOrder(hov.y)?'ns-resize':'crosshair';if(role&&L.G&&hov.x<L.G.pw&&hov.y<L.G.pb){const now=Date.now();if(now-lastCur>60){lastCur=now;send({type:'cur',id:myId,name:myName,s:cur.s,t:L.txf(hov.x),p:L.PY(hov.y)})}}if(drag&&tool==='cross'){const dx=hov.x-drag.x;if(Math.abs(dx)>4)drag.moved=true;if(drag.moved&&L.G)off=Math.max(minOff(),Math.round(drag.off+dx/L.G.cw))}dirty=true});
-cv.addEventListener('pointerleave',()=>{if(dragO)return;hov=null;drag=null;dirty=true});
-cv.addEventListener('pointercancel',()=>{dragO=null;drag=null;dirty=true});
+cv.addEventListener('pointerleave',()=>{if(dragO||dragNew)return;hov=null;drag=null;dirty=true});
+cv.addEventListener('pointercancel',()=>{dragO=null;drag=null;dragNew=null;hdDown=null;dirty=true});
 cv.addEventListener('pointerup',e=>{
+  if(hdDown){const h=hdDown;hdDown=null;
+    if(h.kind==='x'){act('cancel',{id:h.id});toast('Order cancelled');dirty=true;ui();return}
+    const d=dragNew;dragNew=null;protect(h.s,h.kind,d&&d.moved&&d.p?d.p:0);return}
   if(dragO){const d=dragO,o=orders.find(q=>q.id===d.id);dragO=null;
     if(o&&d.moved&&d.p)moveOrder(o.id,d.p);
     else if(o){selO=o.id;hint(`Tap or click the new price for this ${o.tag.toLowerCase()} (Esc to cancel)`)}
@@ -1509,6 +1540,7 @@ $('#panL').onclick=()=>panBy(view*.25);$('#panR').onclick=()=>panBy(-view*.25);
 $('#qSell').onclick=()=>{setSide(-1);place(true)};$('#qBuy').onclick=()=>{setSide(1);place(true)};
 $('#sb').onclick=()=>setSide(1);$('#ss').onclick=()=>setSide(-1);
 $('#go').onclick=()=>place(false);$('#myclose').onclick=()=>closePos(cur.s);
+$('#mypos').addEventListener('click',e=>{const b=e.target.closest('[data-prot]');if(b)protect(cur.s,b.dataset.prot,0)});
 ['#otype','#oqty','#oprice','#osl','#otp','#rp'].forEach(id=>$(id).addEventListener('input',()=>{$('#err').textContent='';ticket()}));
 $$('[data-f]').forEach(i=>i.addEventListener('focus',()=>{lastF=i}));
 $('#otype').addEventListener('change',()=>{if($('#otype').value!=='market'&&!$('#oprice').value)$('#oprice').value=cur.price.toFixed(2);lastF=$('#otype').value==='market'?null:$('#oprice');ticket()});
