@@ -79,7 +79,7 @@ kbd{display:inline-block;min-width:22px;text-align:center;border:1px solid var(-
 .quick{display:flex;gap:4px;flex-wrap:wrap}.quick button{border:1px solid var(--line);min-height:34px;padding:0 9px}
 .csend{background:var(--acc);color:#fff;font-weight:600;min-height:38px}.csend:hover{background:var(--acc);opacity:.9}
 #chat.act{display:block;height:100%}
-.rpbar{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);z-index:4;display:flex;align-items:center;gap:4px;background:var(--panel);border:1px solid var(--line);border-radius:8px;box-shadow:0 4px 18px rgba(0,0,0,.14);padding:4px 6px;max-width:calc(100% - 96px);overflow-x:auto;scrollbar-width:none}
+.rpbar{position:absolute;left:50%;bottom:34px;/* sits above the 26px time axis so the date and time stay visible */transform:translateX(-50%);z-index:4;display:flex;align-items:center;gap:4px;background:var(--panel);border:1px solid var(--line);border-radius:8px;box-shadow:0 4px 18px rgba(0,0,0,.14);padding:4px 6px;max-width:calc(100% - 96px);overflow-x:auto;scrollbar-width:none}
 .rpbar>*{flex:none}.rpbar button{min-height:32px}.rpp{background:var(--acc);color:#fff;font-weight:600}.rpp:hover{background:var(--acc);opacity:.9}
 .rsp{display:flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}.rsp button{border-radius:0;min-height:30px;padding:0 8px;font-size:12px}.rsp button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
 .rpw{font-weight:600;font-size:12.5px;padding:0 6px;white-space:nowrap}.rpx{border:1px solid var(--line)}
@@ -213,7 +213,7 @@ table.t td button{border:1px solid var(--line);min-height:26px;font-size:12px}
   .bot{height:auto}.bot .pane{max-height:none}
   .learn,.statgrid{grid-template-columns:minmax(0,1fr)}.acct{gap:10px}
 }
-@media(max-width:600px){.rpbar{left:6px;right:66px;transform:none;max-width:none;flex-wrap:wrap;justify-content:center;bottom:6px}.rpbar button{min-height:36px}.hdr{right:70px}.qt button{min-width:70px}.ohlc span:nth-child(n+5){display:none}
+@media(max-width:600px){.rpbar{left:6px;right:66px;transform:none;max-width:none;flex-wrap:wrap;justify-content:center;bottom:32px}.rpbar button{min-height:36px}.hdr{right:70px}.qt button{min-width:70px}.ohlc span:nth-child(n+5){display:none}
   table.t{font-size:12.5px}.stack thead{display:none}.stack tr{display:grid;padding-block:8px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:2px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;color:var(--mute)}.stack td:empty{display:none}}
 </style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script></head><body>
 <svg width="0" height="0" style="position:absolute"><defs>
