@@ -7,4 +7,3 @@ a simulated market, a mini-game, and multiplayer rooms with friends.
 On an iPhone: open the link in Safari, then Share > Add to Home Screen. It then works offline.
 
 Everything is paper money. Nothing here is financial advice.
-

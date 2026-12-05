@@ -285,7 +285,7 @@ table.t td button{border:1px solid var(--line);min-height:26px;font-size:12px}
     </div>
     <div class="range" id="range">
       <button data-span="60">1H</button><button data-span="240">4H</button><button data-span="1440">1D</button><button data-span="7200">5D</button><button data-span="43200">1M</button><button data-span="525600">1Y</button><button data-span="2628000">5Y</button><button data-span="0">All</button>
-      <span class="sep"></span><button id="live" hidden>Go to latest ›</button>
+      <span class="sep"></span><button id="panL" aria-label="Scroll back in time" title="Scroll left (← key)">◀</button><button id="panR" aria-label="Scroll toward the future" title="Scroll right into empty future space (→ key)">▶</button><button id="live" hidden>Go to latest ›</button>
       <div class="r"><span id="utc"></span></div>
     </div>
   </div>
@@ -416,9 +416,9 @@ table.t td button{border:1px solid var(--line);min-height:26px;font-size:12px}
 </div>
 <div class="menu" id="m-help" hidden style="width:330px">
   <h4>KEYBOARD</h4>
-  <table class="keys"><tr><td><kbd>B</kbd></td><td>Buy at market (ticket quantity)</td></tr><tr><td><kbd>S</kbd></td><td>Sell or short at market</td></tr><tr><td><kbd>Space</kbd></td><td>Pause or play (simulator, or replay)</td></tr><tr><td><kbd>→</kbd></td><td>Next bar in replay</td></tr><tr><td><kbd>Esc</kbd></td><td>Cancel a drawing, a selected order or a menu</td></tr><tr><td><kbd>?</kbd></td><td>This help</td></tr></table>
+  <table class="keys"><tr><td><kbd>B</kbd></td><td>Buy at market (ticket quantity)</td></tr><tr><td><kbd>S</kbd></td><td>Sell or short at market</td></tr><tr><td><kbd>Space</kbd></td><td>Pause or play (simulator, or replay)</td></tr><tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>Scroll the chart; keep going right for empty space to sketch your prediction (in replay, → is next bar and Shift + → scrolls)</td></tr><tr><td><kbd>End</kbd></td><td>Back to the latest candle</td></tr><tr><td><kbd>Esc</kbd></td><td>Cancel a drawing, a selected order or a menu</td></tr><tr><td><kbd>?</kbd></td><td>This help</td></tr></table>
   <h4>MOUSE AND TOUCH</h4>
-  <ul class="tips"><li>Drag the chart sideways to look back; scroll (or pinch the page) to zoom.</li><li>Drag a stop-loss, take-profit or limit line to move the order. On a phone: tap the line, then tap the new price.</li><li>Click a price box in the order ticket, then click the chart to fill it in.</li><li>Arrows on the chart mark your buys (green) and sells (red).</li></ul>
+  <ul class="tips"><li>Drag the chart left or right (or use ◀ ▶ below it). Drag past the latest candle to get empty space on the right, then draw a trend line, zone or measure there to sketch what you expect next. Scroll to zoom.</li><li>Drag a stop-loss, take-profit or limit line to move the order. On a phone: tap the line, then tap the new price.</li><li>Click a price box in the order ticket, then click the chart to fill it in.</li><li>Arrows on the chart mark your buys (green) and sells (red).</li></ul>
   <h4>ON A COMPUTER</h4>
   <ul class="tips"><li>For live stock prices on Windows, get the desktop version: <a href="Paper%20Trading%20Desk.zip">download the zip</a>, unzip it and double-click "Start Trading Desk.bat".</li></ul>
   <h4>WITH FRIENDS</h4>
@@ -529,7 +529,7 @@ function renderChat(){const el=$('#clog');if(!el)return;el.textContent='';
 function sendChat(text){text=String(text).trim().slice(0,300);if(!text)return;if(!role){toast('Create or join a room (Multiplayer, top right) to chat with friends.');return}
   const m={type:'chat',id:myId,name:myName,text,ts:Date.now()};chatAdd(m);send(m)}
 let fills=[];/* every executed buy/sell, for the markers on the chart */
-let T,tickN,mk={},cur,cash,pos,orders,trades,eqH,alerts=[],oid=1,bracketUsed=false,side=1,lastF=null,speed=1,timer=null,dirty=true,tf=1,ctype='candles',tool='cross',draws={},showDraw=true,picked=false,pend=null,meas=null,view=120,off=0,hov=null,drag=null,botTab='learn';
+let T,tickN,mk={},cur,cash,pos,orders,trades,eqH,alerts=[],oid=1,bracketUsed=false,side=1,lastF=null,speed=1,timer=null,dirty=true,tf=1,ctype='candles',tool='cross',draws={},showDraw=true,picked=false,pend=null,meas=null,view=120,off=-10,hov=null,drag=null,botTab='learn';
 const ind={e9:true,e21:true,vwap:false,bb:false,vol:true,rsi:false,fills:true};
 const errs=[];
 const tl=t=>{const m=570+((t%DAY)+DAY)%DAY;return pad(Math.floor(m/60))+':'+pad(m%60)};
@@ -909,6 +909,9 @@ let CC=null;/* theme colours, read once and re-read when the theme changes */
 const COLS=['up','dn','ink','mute','grid','line','panel','bg','acc','org','e1','e2','vw','bb'];
 function nice(x){const p=10**Math.floor(Math.log10(x)),f=x/p;return(f<1.5?1:f<2.25?2:f<3.5?2.5:f<7.5?5:10)*p}
 let L={};/* layout of the last draw, used by pointer handlers */
+/* empty space on the right: a small margin by default, up to 80% of the chart when you scroll into the future */
+const defOff=()=>-Math.max(4,Math.round(view*.08)),minOff=()=>-Math.floor(view*.8);
+const panBy=bars=>{off=Math.max(minOff(),off+Math.round(bars));dirty=true};
 function geo(){const W=cv.clientWidth,H=cv.clientHeight;cx.font=FONT;const AX=Math.max(66,Math.ceil(cx.measureText(f2(cur.price*1.2)).width)+22),TH=26,pw=W-AX,mb=H-TH,pb=ind.rsi?Math.round(mb*.76):mb;return{W,H,AX,TH,pw,mb,pb,cw:pw/view}}
 const fullT=(m,t)=>rt(m)?new Date(t*60000).toLocaleString([],{weekday:'short',day:'2-digit',month:'short',year:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}):`Day ${Math.floor(t/DAY)+1}  ${tl(t)}`;
 function tLab(m,c,stp,pv){if(!rt(m))return c.t%DAY===0?'Day '+(c.t/DAY+1):tl(c.t);const d=D(c);if(stp>=525600)return String(d.getFullYear());if(stp>=43200)return d.toLocaleDateString([],{month:'short',year:'2-digit'});if(stp>=1440||(pv&&D(pv).toDateString()!==d.toDateString()))return d.getDate()+' '+d.toLocaleDateString([],{month:'short'});return pad(d.getHours())+':'+pad(d.getMinutes())}
@@ -920,8 +923,10 @@ function draw(){
   cx.setTransform(dp,0,0,dp,0,0);cx.clearRect(0,0,W,H);cx.font=FONT;cx.lineWidth=1;
   if(!CC){CC={};COLS.forEach(k=>CC[k]=col(k))}const C=CC;
   const m=cur,all=series(m),n=bsz(m);if(!all.length)return;
-  off=Math.min(off,Math.max(0,all.length-10));
-  const end=all.length-off,st=Math.max(0,end-view),d=all.slice(st,end),sh=view-d.length,X=i=>(i+sh+.5)*cw;
+  /* off > 0 looks back in history; off < 0 leaves empty "future" space on the right to sketch a prediction */
+  off=Math.max(minOff(),Math.min(off,Math.max(0,all.length-10)));
+  const end=all.length-off,st=Math.max(0,end-view),d=all.slice(st,Math.min(end,all.length)),sh=st-(end-view),X=i=>(i+sh+.5)*cw;
+  const x1=X(d.length-.5);if(off<0&&x1<pw){cx.fillStyle=C.grid;cx.globalAlpha=.45;cx.fillRect(x1,0,pw-x1,pb);cx.globalAlpha=1}/* faint tint over the future area */
   /* time <-> x via candle index, so gaps (nights, weekends) don't distort drawings */
   const LA=all.length-1,ti=t=>{if(t>=all[LA].t)return LA+(t-all[LA].t)/n;if(t<=all[0].t)return(t-all[0].t)/n;let a=0,b=LA;while(b-a>1){const h=(a+b)>>1;if(all[h].t<=t)a=h;else b=h}return a+Math.min(1,(t-all[a].t)/Math.max(1,all[b].t-all[a].t))};
   const it=i=>{if(i<=0)return all[0].t+i*n;if(i>=LA)return all[LA].t+(i-LA)*n;const a=Math.floor(i);return all[a].t+(i-a)*(all[a+1].t-all[a].t)};
@@ -995,18 +1000,18 @@ function draw(){
   if(ind.rsi){const rt=pb+6,rh=mb-rt-6,RY=v=>rt+(100-v)/100*rh,r=IX.R||rsi(cls);cx.strokeStyle=C.line;cx.beginPath();cx.moveTo(0,pb+.5);cx.lineTo(W,pb+.5);cx.stroke();
     cx.globalAlpha=.07;cx.fillStyle=C.vw;cx.fillRect(0,RY(70),pw,RY(30)-RY(70));cx.globalAlpha=1;
     [30,70].forEach(v=>{cx.strokeStyle=C.mute;cx.setLineDash([3,3]);cx.beginPath();cx.moveTo(0,RY(v));cx.lineTo(pw,RY(v));cx.stroke();cx.setLineDash([]);cx.fillStyle=C.mute;cx.fillText(v,pw+8,RY(v))});
-    cx.strokeStyle=C.vw;cx.lineWidth=1.4;cx.beginPath();for(let i=0;i<d.length;i++){const y=RY(r[st+i]);i?cx.lineTo(X(i),y):cx.moveTo(X(i),y)}cx.stroke();cx.lineWidth=1;cx.fillStyle=C.mute;cx.fillText('RSI 14  '+r[end-1].toFixed(2),8,rt+9)}
+    cx.strokeStyle=C.vw;cx.lineWidth=1.4;cx.beginPath();for(let i=0;i<d.length;i++){const y=RY(r[st+i]);i?cx.lineTo(X(i),y):cx.moveTo(X(i),y)}cx.stroke();cx.lineWidth=1;cx.fillStyle=C.mute;cx.fillText('RSI 14  '+r[Math.min(end,all.length)-1].toFixed(2),8,rt+9)}
   // crosshair
   let hi_=d.length-1;
-  if(hov&&hov.x<pw&&hov.y<mb){const i=Math.round(hov.x/cw-sh-.5);if(i>=0&&i<d.length)hi_=i;const x=Math.round(X(Math.max(0,Math.min(d.length-1,i))))+.5;cx.strokeStyle=C.mute;cx.setLineDash([4,4]);cx.beginPath();cx.moveTo(x,0);cx.lineTo(x,mb);cx.moveTo(0,Math.round(hov.y)+.5);cx.lineTo(pw,Math.round(hov.y)+.5);cx.stroke();cx.setLineDash([]);
+  if(hov&&hov.x<pw&&hov.y<mb){const i=Math.round(hov.x/cw-sh-.5);if(i>=0&&i<d.length)hi_=i;const x=Math.round(X(Math.max(0,i)))+.5;/* the crosshair can sit in the future area too */cx.strokeStyle=C.mute;cx.setLineDash([4,4]);cx.beginPath();cx.moveTo(x,0);cx.lineTo(x,mb);cx.moveTo(0,Math.round(hov.y)+.5);cx.lineTo(pw,Math.round(hov.y)+.5);cx.stroke();cx.setLineDash([]);
     if(hov.y<pb){cx.fillStyle=C.ink;cx.fillRect(pw+1,hov.y-10,AX-2,20);cx.fillStyle=C.bg;cx.fillText(f2(PY(hov.y),2),pw+8,hov.y+1)}
-    const c=d[Math.max(0,Math.min(d.length-1,i))],ts=fullT(m,c.t),tw=cx.measureText(ts).width+16;cx.fillStyle=C.ink;cx.fillRect(Math.max(0,Math.min(pw-tw,x-tw/2)),mb+1,tw,H-mb-1);cx.fillStyle=C.bg;cx.textAlign='center';cx.fillText(ts,Math.max(tw/2,Math.min(pw-tw/2,x)),mb+13);cx.textAlign='left'}
+    const tt=i>=0&&i<d.length?d[i].t:it(st+Math.max(0,i)),ts=fullT(m,Math.round(tt))+(i>=d.length?' (future)':''),tw=cx.measureText(ts).width+16;cx.fillStyle=C.ink;cx.fillRect(Math.max(0,Math.min(pw-tw,x-tw/2)),mb+1,tw,H-mb-1);cx.fillStyle=C.bg;cx.textAlign='center';cx.fillText(ts,Math.max(tw/2,Math.min(pw-tw/2,x)),mb+13);cx.textAlign='left'}
   // header
   const c=d[hi_],gi=st+hi_,pc=c.c-c.o,pp=pc/c.o*100,k=cl(pc);
   HT.hl1=`<span class="ico" style="background:${m.col}">${m.s[0]}</span><b>${esc(m.n.split(' · ')[0])} · ${(TFS.find(x=>x[0]===n)||TFS.find(x=>x[0]===tf))[1]} · ${m.replay?'Replay':m.live?SRC[m.src].name:'Simulator'}</b><span class="badge ${m.replay?'rpb':m.live?(m.stale?'off':m.yh&&!m.mopen?'sim':''):'sim'}">${m.replay?'⏪ Replay':m.live?(m.stale?'Reconnecting':m.yh&&!m.mopen?'Market closed':'● Real-time'):'Simulated'}</span>`;
   HT.ohlc=`<span>O<b class="${k}">${f2(c.o)}</b></span><span>H<b class="${k}">${f2(c.h)}</b></span><span>L<b class="${k}">${f2(c.l)}</b></span><span>C<b class="${k}">${f2(c.c)}</b></span><span class="${k}">${sn(pc)} (${sn(pp)}%)</span>${ind.e9?`<span style="color:var(--e1)">EMA9 ${f2(e9[gi])}</span>`:''}${ind.e21?`<span style="color:var(--e2)">EMA21 ${f2(e21[gi])}</span>`:''}${vw?`<span style="color:var(--vw)">VWAP ${f2(vw[gi])}</span>`:''}${B?`<span style="color:var(--bb)">BB ${f2(B.u[gi])} / ${f2(B.lo[gi])}</span>`:''}`;
   HT.hvol=ind.vol?`Vol <span class="${k}">${kfmt(c.v)}</span>`:'';
-  if($('#live').hidden!==!off)$('#live').hidden=!off;
+  {const away=Math.abs(off-defOff())>2;if($('#live').hidden===away)$('#live').hidden=!away}
 }
 const perf={draw:0,ui:0,draws:0,uis:0};/* rolling average milliseconds, for ptdInfo() */
 function loop(){if(dirty){const t=performance.now();draw();perf.draw=perf.draw*.9+(performance.now()-t)*.1;perf.draws++}requestAnimationFrame(loop)}
@@ -1028,7 +1033,7 @@ cv.addEventListener('pointerdown',e=>{const p=pt(e);
   drag={...p,off,moved:false}});
 cv.addEventListener('pointermove',e=>{hov=pt(e);
   if(dragO){if(Math.abs(hov.y-dragO.y)>3)dragO.moved=true;if(dragO.moved)dragO.p=r2(L.PY(hov.y));dirty=true;return}
-  if(tool==='cross'&&!drag&&L.G)cv.style.cursor=hov.x<L.G.pw&&nearOrder(hov.y)?'ns-resize':'crosshair';if(role&&L.G&&hov.x<L.G.pw&&hov.y<L.G.pb){const now=Date.now();if(now-lastCur>60){lastCur=now;send({type:'cur',id:myId,name:myName,s:cur.s,t:L.txf(hov.x),p:L.PY(hov.y)})}}if(drag&&tool==='cross'){const dx=hov.x-drag.x;if(Math.abs(dx)>4)drag.moved=true;if(drag.moved&&L.G)off=Math.max(0,Math.round(drag.off+dx/L.G.cw))}dirty=true});
+  if(tool==='cross'&&!drag&&L.G)cv.style.cursor=hov.x<L.G.pw&&nearOrder(hov.y)?'ns-resize':'crosshair';if(role&&L.G&&hov.x<L.G.pw&&hov.y<L.G.pb){const now=Date.now();if(now-lastCur>60){lastCur=now;send({type:'cur',id:myId,name:myName,s:cur.s,t:L.txf(hov.x),p:L.PY(hov.y)})}}if(drag&&tool==='cross'){const dx=hov.x-drag.x;if(Math.abs(dx)>4)drag.moved=true;if(drag.moved&&L.G)off=Math.max(minOff(),Math.round(drag.off+dx/L.G.cw))}dirty=true});
 cv.addEventListener('pointerleave',()=>{if(dragO)return;hov=null;drag=null;dirty=true});
 cv.addEventListener('pointercancel',()=>{dragO=null;drag=null;dirty=true});
 cv.addEventListener('pointerup',e=>{
@@ -1063,7 +1068,7 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-menu]');if
 $('#symQ').addEventListener('input',buildSymList);
 $('#symQ').addEventListener('keydown',e=>{if(e.key==='Enter'){const b=$('#symList [data-pick]:not([disabled])');if(b){pick(b.dataset.pick,true);shareView();closeMenu()}}});
 $('#symList').addEventListener('click',e=>{const b=e.target.closest('[data-pick]');if(b&&!b.disabled){pick(b.dataset.pick,true);shareView();closeMenu()}});
-function setTf(v){tf=v;off=0;$('#tfBtn').textContent=TFS.find(x=>x[0]===v)[1];$$('[data-tf]').forEach(b=>b.setAttribute('aria-checked',+b.dataset.tf===v));if(cur.live)loadTf(cur,v);dirty=true;ui()}
+function setTf(v){tf=v;off=defOff();$('#tfBtn').textContent=TFS.find(x=>x[0]===v)[1];$$('[data-tf]').forEach(b=>b.setAttribute('aria-checked',+b.dataset.tf===v));if(cur.live)loadTf(cur,v);dirty=true;ui()}
 $('#m-tf').addEventListener('click',e=>{const b=e.target.closest('[data-tf]');if(b){setTf(+b.dataset.tf);shareView();closeMenu()}});
 $('#m-ctype').addEventListener('click',e=>{const b=e.target.closest('[data-ct]');if(b){ctype=b.dataset.ct;$$('[data-ct]').forEach(x=>x.setAttribute('aria-checked',x===b));dirty=true;closeMenu()}});
 $('#m-ind').addEventListener('click',e=>{const b=e.target.closest('[data-ind]');if(b){ind[b.dataset.ind]=!ind[b.dataset.ind];indMenu();dirty=true}});
@@ -1110,7 +1115,7 @@ async function startReplay(sym,start,modeArg){
   rpSaved={cash,pos,orders,trades,eqH,alerts,bracketUsed,fills,start:START,view:cur.s,tf};resetAcct();alerts=[];
   if(compete()){rpSaved.accts=accts;const fresh={};for(const n in accts)fresh[n]=freshAcct();accts=fresh}/* compete replay: everyone gets a fresh replay account */
   mk[key]=m;rp={d,key,m,src,rb,all,idx:i,start:i,k:0,timer:null,speed:3,loading:false,end:false,nx:0};
-  if(tf<rb)setTf(rb);pick(key,true);off=0;view=Math.max(view,80);
+  if(tf<rb)setTf(rb);pick(key,true);view=Math.max(view,80);off=defOff();
   $('#rpbar').hidden=false;rpMsg('');closeMenu();rpUI();
   if(role==='host'){bcast(rpInfo());chg();shareView()}
   note(`Replay of ${sym} from ${when(key).replace(' (replay)','')}. Press ▶ or → to reveal the next bar.${role?' Anyone in the room can.':''}`);
@@ -1427,7 +1432,7 @@ new ResizeObserver(()=>drawGame()).observe(gcv);
 gBest();
 
 /* wiring */
-const pick=(s,user)=>{if(!mk[s])return;if(user)picked=true;cur=mk[s];off=0;pend=null;meas=null;$('#symName').textContent=s;$('#oqty').step=$('#oqty').min=cur.step||1;$('#oqty').value=rt(cur)?qs(Math.max(cur.step||1,qround(5000/cur.price))):100;$('#osl').value=$('#otp').value=$('#oprice').value='';$('#err').textContent='';if(cur.live)loadTf(cur,tf);dirty=true;ui()};
+const pick=(s,user)=>{if(!mk[s])return;if(user)picked=true;cur=mk[s];off=defOff();pend=null;meas=null;$('#symName').textContent=s;$('#oqty').step=$('#oqty').min=cur.step||1;$('#oqty').value=rt(cur)?qs(Math.max(cur.step||1,qround(5000/cur.price))):100;$('#osl').value=$('#otp').value=$('#oprice').value='';$('#err').textContent='';if(cur.live)loadTf(cur,tf);dirty=true;ui()};
 const wlPick=e=>{const r=e.target.closest('tr.row');if(!r)return;const s=r.dataset.s;
   if(!mk[s]&&LIVE.some(d=>d.s===s)){if(e.type==='pointerdown')e.preventDefault();openMenu('replay',r);menuGuard=Date.now();$('#rpSym').value=s;packNote();if(OFFLINE)rpMsg(`Offline: ${s} can be replayed from the downloaded history.`);return}
   pick(s,true);shareView()};
@@ -1447,7 +1452,8 @@ $('#tradeTop').onclick=()=>sideView('trade');$('#toWatch').onclick=()=>sideView(
 $('#bot .bar').addEventListener('click',e=>{const b=e.target.closest('[role=tab]');if(b)botView(b.dataset.t)});
 $('#botMin').onclick=()=>{$('#bot').classList.toggle('min');dirty=true};
 $('#range').addEventListener('click',e=>{const b=e.target.closest('[data-span]');if(!b)return;const sp=+b.dataset.span,map={60:1,240:1,1440:5,7200:15,43200:60,525600:1440,2628000:WEEK,0:1440};setTf(map[sp]);shareView();const n=bsz(cur);view=sp?Math.max(20,Math.min(1000,Math.round(sp/n))):Math.max(20,Math.min(1000,series(cur).length));dirty=true});
-$('#live').onclick=()=>{off=0;dirty=true};
+$('#live').onclick=()=>{off=defOff();dirty=true};
+$('#panL').onclick=()=>panBy(view*.25);$('#panR').onclick=()=>panBy(-view*.25);
 $('#qSell').onclick=()=>{setSide(-1);place(true)};$('#qBuy').onclick=()=>{setSide(1);place(true)};
 $('#sb').onclick=()=>setSide(1);$('#ss').onclick=()=>setSide(-1);
 $('#go').onclick=()=>place(false);$('#myclose').onclick=()=>closePos(cur.s);
@@ -1486,7 +1492,9 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeMenu();pend=nu
   if(game&&!$('#gBox').hidden){if(game.phase==='pick'){if(k==='b')gChoose(1,null);else if(k==='s')gChoose(-1,null);else if(k==='x')gChoose(0,null)}return}
   if(k==='b'){setSide(1);place(true)}else if(k==='s'){setSide(-1);place(true)}
   else if(e.key==='?'){openMenu('help',$('#helpBtn'))}
-  else if(rp&&cur.replay&&k==='arrowright'){e.preventDefault();rpCmd('next')}
+  else if(rp&&cur.replay&&k==='arrowright'&&!e.shiftKey){e.preventDefault();rpCmd('next')}
+  else if(k==='arrowleft'||k==='arrowright'){e.preventDefault();panBy((k==='arrowleft'?1:-1)*Math.max(3,view*.1))}/* scroll the chart; past the latest candle is empty future space */
+  else if(k==='end'){e.preventDefault();off=defOff();dirty=true}
   else if(k===' '&&!e.target.matches('button')){e.preventDefault();if(rp&&cur.replay)rpCmd('toggle');else setSpeed(speed?0:1)}});
 let tt;function toast(t,al){const el=$('#toast');el.textContent=t;el.classList.toggle('al',!!al);el.classList.add('show');clearTimeout(tt);tt=setTimeout(()=>el.classList.remove('show'),al?5000:2400)}
 setInterval(()=>{const d=new Date();$('#utc').textContent=`${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())} UTC`;dirty=true},1000);
