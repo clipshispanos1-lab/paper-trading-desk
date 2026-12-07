@@ -1291,8 +1291,13 @@ $('#rpSp').addEventListener('click',e=>{const b=e.target.closest('[data-rsp]');i
 const PREFIX='ptdesk-v1-',PCOL=['#e91e63','#00897b','#ff6d00','#6a1b9a','#2e7d32','#0277bd'];
 const pcol=id=>{let h=0;for(const ch of String(id))h=(h*31+ch.charCodeAt(0))>>>0;return PCOL[h%PCOL.length]};
 function loadPeer(){return window.Peer?Promise.resolve():new Promise((ok,no)=>{const s=document.createElement('script');s.src='https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js';s.onload=ok;s.onerror=()=>no(Error('library'));document.head.appendChild(s)})}
-function bcast(msg,except){for(const c of conns)if(c.open&&c!==except)try{c.send(msg)}catch(e){}}
-function send(msg){if(role==='host')bcast(msg);else if(role==='guest'&&hconn&&hconn.open)try{hconn.send(msg)}catch(e){}}
+/* big messages (the room snapshot, accounts, replays) go in small pieces: one large message can silently
+   never arrive between some browsers and networks, which left a friend stuck on "Connecting…" */
+const CHUNK=12000;let partBuf={};
+function sendMsg(c,msg){const s=JSON.stringify(msg);if(s.length<=CHUNK){c.send(msg);return}const id=Math.random().toString(36).slice(2),n=Math.ceil(s.length/CHUNK);for(let i=0;i<n;i++)c.send({type:'part',id,i,n,s:s.slice(i*CHUNK,(i+1)*CHUNK)})}
+function unpart(d){if(!d||d.type!=='part')return d;if(typeof d.s!=='string'||!(d.n>0&&d.n<5000)||!(d.i>=0&&d.i<d.n))return null;const k=String(d.id),b=partBuf[k]||(partBuf[k]={n:d.n,got:0,a:[]});if(b.a[d.i]==null){b.a[d.i]=d.s;b.got++}if(b.got<b.n)return null;delete partBuf[k];try{return JSON.parse(b.a.join(''))}catch(e){return null}}
+function bcast(msg,except){for(const c of conns)if(c.open&&c!==except)try{sendMsg(c,msg)}catch(e){}}
+function send(msg){if(role==='host')bcast(msg);else if(role==='guest'&&hconn&&hconn.open)try{sendMsg(hconn,msg)}catch(e){}}
 const acctState=()=>({cash,pos,orders,trades,alerts,draws,bracketUsed,eqH:eqH.slice(-600),oid,speed,fills:fills.slice(-300),start:START,cfg:{fee:cfg.fee,slip:cfg.slip}});
 const snap=()=>({type:'snap',mode:roomMode,T,tickN,speed,sims:Object.fromEntries(sims().map(m=>[m.s,{price:m.price,base:m.base,anchor:m.anchor,trend:m.trend,c:m.c.slice(-800)}])),acct:acctState(),view:{s:cur.s,tf}});
 function applyAcct(a){if(a.mode)roomMode=a.mode==='compete'?'compete':'shared';if(Array.isArray(a.board))lastBoard=a.board.slice(0,20).map(r=>({name:String(r.name).slice(0,24),eq:+r.eq,pnl:+r.pnl,ret:+r.ret,n:+r.n,wr:r.wr==null?null:+r.wr,open:+r.open}));if(+a.start>=100)START=+a.start;if(a.cfg){if(CFG_OK.fee.includes(a.cfg.fee))cfg.fee=a.cfg.fee;if(CFG_OK.slip.includes(a.cfg.slip))cfg.slip=a.cfg.slip}cash=+a.cash;pos=a.pos||{};orders=a.orders||[];trades=a.trades||[];alerts=a.alerts||[];draws={};for(const k in a.draws||{})if(Array.isArray(a.draws[k]))draws[k]=a.draws[k].map(cleanDraw).filter(Boolean);fills=Array.isArray(a.fills)?a.fills:[];bracketUsed=!!a.bracketUsed;oid=+a.oid||oid;eqH=a.eqH&&a.eqH.length?a.eqH:[START];if(a.speed!==undefined&&a.speed!==speed){speed=a.speed;spLabel()}dirty=true;ui()}
@@ -1347,7 +1352,7 @@ async function createRoom(){
     /* compete: everyone (host too) starts a fresh account; the host's own account is kept aside and comes back after the room */
     if(roomMode==='compete'){roomSaved={...takeAcct(),start:START};accts={};putAcct(freshAcct());chg()}
     roomUI();roomMsg('');toast(roomMode==='compete'?`Compete room ${code} is open: everyone starts with ${usd(START)}. Send the code to your friends.`:`Room ${code} is open. Send the code to your friend.`)});
-  peer.on('connection',c=>{c.on('open',()=>{conns.push(c);c.send(snap());if(rp&&!rp.guest)c.send(rpInfo())});/* snapshot first: it makes the newcomer a room member */c.on('data',d=>onData(d,c));c.on('close',()=>dropConn(c));c.on('error',()=>dropConn(c))});
+  peer.on('connection',c=>{c.on('open',()=>{conns.push(c);sendMsg(c,snap());if(rp&&!rp.guest)sendMsg(c,rpInfo())});/* snapshot first: it makes the newcomer a room member */c.on('data',d=>{d=unpart(d);if(d)onData(d,c)});c.on('close',()=>dropConn(c));c.on('error',()=>dropConn(c))});
   peer.on('disconnected',()=>{try{peer.reconnect()}catch(e){}});
   peer.on('error',e=>{if(e.type==='unavailable-id'){peer.destroy();createRoom()}else if(!role){roomMsg('Could not open a room: '+(e.type||e.message));leave(true)}});
 }
@@ -1358,10 +1363,10 @@ async function joinRoom(raw){
   if(!canRtc())return;try{await loadPeer()}catch(e){return failJoin(code,'Could not load the connection library. Check your internet connection.')}
   roomMsg(rejoin?'Reconnecting…':'Connecting…');peer=new Peer();const me=peer;let done=false;
   const fail=msg=>{if(done||peer!==me)return;done=true;clearTimeout(to);failJoin(code,msg)};
-  const to=setTimeout(()=>fail("Couldn't connect. Check the code and that your friend's room is still open. Some work or school networks block direct connections."),rejoin?8000:20000);
-  peer.on('open',id=>{myId=id;hconn=peer.connect(PREFIX+code,{reliable:true});const hc=hconn;
-    hc.on('open',()=>hc.send({type:'hello',name:myName}));
-    hc.on('data',d=>{if(d&&d.type==='snap'&&role!=='guest'){done=true;clearTimeout(to);const back=!!rejoin;rejoin=null;role='guest';roomCode=code;clearInterval(timer);roomUI();roomMsg('');toast(back?`Reconnected to room ${code}`:`Joined room ${code}: you're now on the shared desk`)}onData(d,hc)});
+  const to=setTimeout(()=>fail("Couldn't connect. Check the code and that your friend's room is still open. Some work or school networks block direct connections."),rejoin?10000:30000);
+  peer.on('open',id=>{myId=id;hconn=peer.connect(PREFIX+code,{reliable:true,serialization:'json'});const hc=hconn;
+    hc.on('open',()=>{hc.send({type:'hello',name:myName});roomMsg('Connected. Loading the room…')});
+    hc.on('data',d=>{d=unpart(d);if(!d)return;if(d&&d.type==='snap'&&role!=='guest'){done=true;clearTimeout(to);const back=!!rejoin;rejoin=null;role='guest';roomCode=code;clearInterval(timer);roomUI();roomMsg('');toast(back?`Reconnected to room ${code}`:`Joined room ${code}: you're now on the shared desk`)}onData(d,hc)});
     hc.on('close',()=>{if(role!=='guest'||hconn!==hc)return;/* unexpected drop (not "Leave room"): try to get back in */
       rejoin={code,left:2};toast('Connection to the room was lost. Reconnecting…',true);leave(true,true);setTimeout(()=>{if(rejoin)joinRoom(code)},1500)});
   });
@@ -1393,7 +1398,7 @@ setInterval(()=>{if(role!=='host'||!conns.length)return;const now=Date.now(),cm=
   if(!syncFlag&&!(cm&&now-boardAt>2000))return;syncFlag=false;
   if(!cm){bcast({type:'acct',...acctState(),mode:'shared'});return}
   boardAt=now;const board=leaderboard();lastBoard=board;
-  for(const c of conns){const nm=nameOf(c.peer);if(!nm||!c.open)continue;try{c.send({type:'acct',...withAcct(nm,acctState),mode:'compete',board})}catch(e){}}
+  for(const c of conns){const nm=nameOf(c.peer);if(!nm||!c.open)continue;try{sendMsg(c,{type:'acct',...withAcct(nm,acctState),mode:'compete',board})}catch(e){}}
 },200);
 let lastBoard=[];
 $('#rName').value=myName;
