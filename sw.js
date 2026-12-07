@@ -1,7 +1,7 @@
 ﻿/* Paper Trading Desk offline support.
    On first visit it saves the app and the downloaded price history (data/*.js) on the device,
    so the installed app opens and replays with no internet. Updates download quietly in the background. */
-const CACHE = 'ptd-v8';
+const CACHE = 'ptd-v9';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png', './data/manifest.js'];
 
 self.addEventListener('install', e => {
