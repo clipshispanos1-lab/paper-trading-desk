@@ -1,7 +1,7 @@
-﻿/* Paper Trading Desk offline support.
+/* Paper Trading Desk offline support.
    On first visit it saves the app and the downloaded price history (data/*.js) on the device,
    so the installed app opens and replays with no internet. Updates download quietly in the background. */
-const CACHE = 'ptd-v11';
+const CACHE = 'ptd-v12';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png', './data/manifest.js'];
 
 self.addEventListener('install', e => {
@@ -28,6 +28,18 @@ self.addEventListener('activate', e => {
 self.addEventListener('fetch', e => {
   const u = new URL(e.request.url);
   if (e.request.method !== 'GET' || u.origin !== location.origin || u.pathname.includes('/api/')) return;
+  /* the app page itself: newest version from the network when online (so friends in a room match), saved copy offline */
+  if (e.request.mode === 'navigate' || /\/(index\.html)?$/.test(u.pathname)) {
+    e.respondWith((async () => {
+      const c = await caches.open(CACHE);
+      try {
+        const r = await Promise.race([fetch(e.request, { cache: 'no-store' }), new Promise((_, no) => setTimeout(() => no(Error('slow')), 6000))]);
+        if (r && r.ok) { c.put('./index.html', r.clone()); return r; }
+      } catch (err) { /* offline or slow: use the saved copy */ }
+      return (await c.match('./index.html')) || (await c.match(e.request, { ignoreSearch: true })) || new Response('Offline, and the app was not saved on this device yet.', { status: 503, headers: { 'Content-Type': 'text/plain' } });
+    })());
+    return;
+  }
   e.respondWith((async () => {
     const c = await caches.open(CACHE);
     const hit = await c.match(e.request, { ignoreSearch: true });

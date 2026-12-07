@@ -458,6 +458,7 @@ table.t td button{border:1px solid var(--line);min-height:26px;font-size:12px}
     <input id="rCode" placeholder="Room code, e.g. K7P2QX" maxlength="12" autocapitalize="characters" aria-label="Room code">
     <button class="pri" id="rJoin">Join room</button>
     <p class="rp err" id="rMsg"></p>
+    <p class="rp" style="opacity:.6;font-size:11px">App version <span id="appV"></span>: you and your friend should see the same number (reload the page if not).</p>
     <p class="rp mute">Each person opens this app on their own computer. Browsers connect directly, using the free PeerJS service to find each other.</p>
   </div>
   <div id="roomOn" hidden>
@@ -1288,6 +1289,7 @@ $('#rpPlay').onclick=()=>rpCmd('toggle');$('#rpStepB').onclick=()=>rpCmd('next')
 $('#rpSp').addEventListener('click',e=>{const b=e.target.closest('[data-rsp]');if(b&&rp)rpCmd('speed',+b.dataset.rsp)});
 
 /* ---------- multiplayer room: browsers connect directly (WebRTC) via the free PeerJS service; the host's desk is the shared one ---------- */
+const APP_V=12;/* bump on each release: friends in a room compare it */
 const PREFIX='ptdesk-v1-',PCOL=['#e91e63','#00897b','#ff6d00','#6a1b9a','#2e7d32','#0277bd'];
 const pcol=id=>{let h=0;for(const ch of String(id))h=(h*31+ch.charCodeAt(0))>>>0;return PCOL[h%PCOL.length]};
 function loadPeer(){return window.Peer?Promise.resolve():new Promise((ok,no)=>{const s=document.createElement('script');s.src='https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js';s.onload=ok;s.onerror=()=>no(Error('library'));document.head.appendChild(s)})}
@@ -1311,8 +1313,9 @@ function onData(d,c){
     case'hello':if(role!=='host')return;{let base=String(d.name||'Friend').trim().slice(0,22)||'Friend',nm=base,k=2;people=people.filter(p=>p.id!==c.peer);
       while(nm===myName||people.some(p=>p.name===nm))nm=base+' '+(k++);/* names must be unique: they key each player's account */
       people.push({id:c.peer,name:nm});const back=compete()&&!!accts[nm];if(compete()&&!accts[nm])accts[nm]=freshAcct();
-      try{c.send({type:'you',name:nm,mode:roomMode})}catch(e){}bcast({type:'people',list:people,mode:roomMode});note(`${nm} ${back?'is back in':'joined'} the room`);roomUI();chg()}break;
-    case'you':if(role==='guest'||rejoin||!role){myName=String(d.name).slice(0,24);if(d.mode)roomMode=d.mode==='compete'?'compete':'shared';roomUI()}break;
+      try{c.send({type:'you',name:nm,mode:roomMode,v:APP_V})}catch(e){}
+      if(+d.v!==APP_V)note(`⚠ ${nm} has ${d.v?'version '+d.v:'an older version'} of the app and you have version ${APP_V}. Ask them to close it and open the link again${+d.v>APP_V?' (or reload yours)':''}.`,true);bcast({type:'people',list:people,mode:roomMode});note(`${nm} ${back?'is back in':'joined'} the room`);roomUI();chg()}break;
+    case'you':if(d.v&&+d.v!==APP_V)toast(`The host has version ${d.v} of the app and you have ${APP_V}. ${+d.v>APP_V?'Close the app and open the link again to update.':'Ask the host to reload theirs.'}`,true);if(role==='guest'||rejoin||!role){myName=String(d.name).slice(0,24);if(d.mode)roomMode=d.mode==='compete'?'compete':'shared';roomUI()}break;
     case'fx':if(role==='guest'&&d.who===myName)playFx(+d.sd,String(d.tag||''));break;
     case'game':gOnMsg(d);break;
     case'people':if(role==='guest'&&Array.isArray(d.list)){people=d.list.map(p=>({id:String(p.id),name:String(p.name).slice(0,24),host:!!p.host}));if(d.mode)roomMode=d.mode==='compete'?'compete':'shared';roomUI()}break;
@@ -1336,41 +1339,109 @@ function onData(d,c){
 }
 function roomMsg(t){$('#rMsg').textContent=t;if($('#m-room').hidden)toast(t)}
 function roomUI(){
+  $('#appV').textContent=APP_V;
   $('#roomOff').hidden=!!role;$('#roomOn').hidden=!role;$('#rC').textContent=roomCode;
   $('#rModeTxt').textContent=!role?'':roomMode==='compete'?`Compete: everyone trades their own ${usd(START)} account. Check the Leaderboard tab: most money wins.`:'Team: one shared account that everyone trades together.';
   $('#rPeople').innerHTML=people.map(p=>`<li><span class="ico" style="background:${p.id===myId?'var(--acc)':pcol(p.id)}"></span>${esc(p.name)}${p.host?' · host':''}${p.id===myId?' (you)':''}</li>`).join('');
   const b=$('#roomBtn');b.lastChild.textContent=role?` Room ${roomCode} · ${people.length} here`:' Multiplayer';b.classList.toggle('on',!!role);
 }
 function canRtc(){if(rp){roomMsg('Exit replay first: rooms share the live desk.');return false}if(OFFLINE||!navigator.onLine){roomMsg('Multiplayer needs an internet connection to link your computers.');return false}if(window.RTCPeerConnection)return true;roomMsg('This view blocks direct connections (the claude.ai viewer does). Open the app from the zip or "Start Trading Desk.bat".');return false}
+/* backup route: when two devices can't open a direct link (different home networks or countries, no free relay
+   left in the PeerJS service), messages go through a free public MQTT message server instead. Both sides connect
+   OUT to it, like a chat app, so home routers don't block it. Room codes make the topic; it's paper money only. */
+const RELAYS=['wss://broker.emqx.io:8084/mqtt','wss://broker.hivemq.com:8884/mqtt'];
+const rTopic=(code,who)=>`${PREFIX}${code}/${who}`;
+/* tiny MQTT 3.1.1 client over WebSocket: connect, subscribe, publish (QoS 0), keep-alive */
+function MQ(url,onMsg,onState){
+  const enc=new TextEncoder(),dec=new TextDecoder();let ws,buf=new Uint8Array(0),pid=1,ping=null,subs=[],up=false,closed=false;
+  const str=s=>{const b=enc.encode(s);return[b.length>>8,b.length&255,...b]};
+  const len=n=>{const o=[];do{let d=n%128;n=Math.floor(n/128);if(n>0)d|=128;o.push(d)}while(n>0);return o};
+  const pkt=(h,body)=>{const b=body instanceof Uint8Array?body:Uint8Array.from(body),l=len(b.length),o=new Uint8Array(1+l.length+b.length);o[0]=h;o.set(l,1);o.set(b,1+l.length);return o};
+  const tx=p=>{if(ws&&ws.readyState===1)ws.send(p)};
+  const sub=t=>{if(!subs.includes(t))subs.push(t);if(up){const id=pid++&65535||1;tx(pkt(0x82,[id>>8,id&255,...str(t),0]))}};
+  const pub=(t,s)=>{const tb=str(t),pb=enc.encode(s),b=new Uint8Array(tb.length+pb.length);b.set(tb);b.set(pb,tb.length);tx(pkt(0x30,b))};
+  function feed(d){const n=new Uint8Array(buf.length+d.length);n.set(buf);n.set(d,buf.length);buf=n;
+    for(;;){if(buf.length<2)return;let m=1,v=0,i=1,b;do{if(i>=buf.length)return;b=buf[i++];v+=(b&127)*m;m*=128}while(b&128);if(buf.length<i+v)return;
+      const f=buf[0],h=f>>4,body=buf.slice(i,i+v);buf=buf.slice(i+v);
+      if(h===2){up=true;subs.forEach(t=>{const id=pid++&65535||1;tx(pkt(0x82,[id>>8,id&255,...str(t),0]))});onState&&onState(true)}
+      else if(h===3){const tl=(body[0]<<8)|body[1],t=dec.decode(body.subarray(2,2+tl));let off=2+tl;if((f>>1)&3)off+=2;onMsg(t,dec.decode(body.subarray(off)))}}}
+  function open(){ws=new WebSocket(url,'mqtt');ws.binaryType='arraybuffer';
+    ws.onopen=()=>{const id='ptd'+Math.random().toString(36).slice(2,12);tx(pkt(0x10,[...str('MQTT'),4,2,0,60,...str(id)]));clearInterval(ping);ping=setInterval(()=>tx(Uint8Array.from([0xC0,0])),30000)};
+    ws.onmessage=e=>feed(new Uint8Array(e.data));
+    ws.onclose=()=>{up=false;clearInterval(ping);onState&&onState(false);if(!closed)setTimeout(open,2000)};ws.onerror=()=>{}}
+  open();
+  return{sub,pub,get up(){return up},close(){closed=true;clearInterval(ping);try{ws.close()}catch(e){}}};
+}
+let hostRelays=[],relayConns={},guestRelay=null,joinTok=null;
+function mkRelayConn(id,sendFn){const h={},c={peer:id,open:true,relay:true,last:Date.now(),send:sendFn,on(ev,fn){h[ev]=fn},emit(ev,x){if(h[ev])h[ev](x)},close(){if(!c.open)return;c.open=false;if(h.close)h.close()}};return c}
+function wireHostConn(c){c.on('data',d=>{d=unpart(d);if(d)onData(d,c)});c.on('close',()=>dropConn(c));c.on('error',()=>dropConn(c))}
+function welcome(c){conns.push(c);sendMsg(c,snap());if(rp&&!rp.guest)sendMsg(c,rpInfo())}/* snapshot first: it makes the newcomer a room member */
+function hostRelayStart(code){hostRelays=RELAYS.map(url=>{const cl=MQ(url,(t,m)=>{let x;try{x=JSON.parse(m)}catch(e){return}if(role!=='host'||!x||typeof x.f!=='string'||x.f.length>64||!x.d)return;
+    let c=relayConns[x.f];
+    if(!c||!c.open){if(x.d.type!=='hello')return;c=relayConns[x.f]=mkRelayConn(x.f,d=>cl.pub(rTopic(code,'g/'+x.f),JSON.stringify(d)));wireHostConn(c);welcome(c)}
+    c.last=Date.now();if(x.d.type==='_bye'){c.close();delete relayConns[x.f];return}if(x.d.type!=='_ping')c.emit('data',x.d)});cl.sub(rTopic(code,'h'));return cl})}
+setInterval(()=>{const now=Date.now();
+  if(role==='host')for(const id in relayConns){const c=relayConns[id];if(!c.open){delete relayConns[id];continue}if(now-c.last>25000){c.close();delete relayConns[id]}else try{c.send({type:'_ping'})}catch(e){}}
+  if(role==='guest'&&hconn&&hconn.relay){if(now-hconn.last>25000)hconn.close();else try{hconn.send({type:'_ping'})}catch(e){}}},5000);
 async function createRoom(){
-  if(!canRtc())return;try{await loadPeer()}catch(e){return roomMsg('Could not load the connection library. Check your internet connection.')}
+  if(!canRtc())return;let lib=true;try{await loadPeer()}catch(e){lib=false}if(/[?&]relayonly/.test(location.search))lib=false;/* testing switch */
   const code=Array.from({length:6},()=>'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random()*32)]).join('');
-  roomMsg('Opening a room…');peer=new Peer(PREFIX+code);
-  peer.on('open',id=>{if(role==='host')return;/* 'open' fires again after reconnecting to the PeerJS service: set the room up only once */
+  roomMsg('Opening a room…');const tok={};joinTok=tok;hostRelayStart(code);
+  const become=id=>{if(role==='host'||joinTok!==tok)return;/* 'open' fires again after reconnecting to the PeerJS service: set the room up only once */
     role='host';roomCode=code;myId=id;people=[{id,name:myName,host:true}];
     roomMode=($('input[name=rMode]:checked')||{}).value==='compete'?'compete':'shared';
     /* compete: everyone (host too) starts a fresh account; the host's own account is kept aside and comes back after the room */
     if(roomMode==='compete'){roomSaved={...takeAcct(),start:START};accts={};putAcct(freshAcct());chg()}
-    roomUI();roomMsg('');toast(roomMode==='compete'?`Compete room ${code} is open: everyone starts with ${usd(START)}. Send the code to your friends.`:`Room ${code} is open. Send the code to your friend.`)});
-  peer.on('connection',c=>{c.on('open',()=>{conns.push(c);sendMsg(c,snap());if(rp&&!rp.guest)sendMsg(c,rpInfo())});/* snapshot first: it makes the newcomer a room member */c.on('data',d=>{d=unpart(d);if(d)onData(d,c)});c.on('close',()=>dropConn(c));c.on('error',()=>dropConn(c))});
+    roomUI();roomMsg('');toast(roomMode==='compete'?`Compete room ${code} is open: everyone starts with ${usd(START)}. Send the code to your friends.`:`Room ${code} is open. Send the code to your friend.`)};
+  /* if the direct-link service is unreachable, the room still opens on the backup route alone */
+  setTimeout(()=>{if(role==='host'||joinTok!==tok)return;if(hostRelays.some(c=>c.up))become(PREFIX+code);else{roomMsg('Could not open a room. Check your internet connection and try again.');leave(true)}},8000);
+  if(!lib)return;
+  peer=new Peer(PREFIX+code);
+  peer.on('open',id=>become(id));
+  peer.on('connection',c=>{c.on('open',()=>welcome(c));wireHostConn(c)});
   peer.on('disconnected',()=>{try{peer.reconnect()}catch(e){}});
-  peer.on('error',e=>{if(e.type==='unavailable-id'){peer.destroy();createRoom()}else if(!role){roomMsg('Could not open a room: '+(e.type||e.message));leave(true)}});
+  peer.on('error',e=>{if(e.type==='unavailable-id'&&!role){leave(true);createRoom()}});
 }
-function dropConn(c){if(!conns.includes(c))return;conns=conns.filter(x=>x!==c);const p=people.find(x=>x.id===c.peer);people=people.filter(x=>x.id!==c.peer);delete remote[c.peer];if(p)note(`${p.name} left the room`);bcast({type:'people',list:people});roomUI();dirty=true}
+function dropConn(c){if(!conns.includes(c))return;conns=conns.filter(x=>x!==c);if(conns.some(x=>x.peer===c.peer&&x.open))return;/* the same friend is still here on the other route */
+  const p=people.find(x=>x.id===c.peer);people=people.filter(x=>x.id!==c.peer);delete remote[c.peer];if(p)note(`${p.name} left the room`);bcast({type:'people',list:people});roomUI();dirty=true}
 let rejoin=null;/* {code,left}: a guest whose connection dropped tries to get back in a few times */
+function guestRelayStart(code,gid,wire){let hc=null,won=null;
+  const cls=RELAYS.map(url=>{const cl=MQ(url,(t,m)=>{if(!hc||cl!==won)return;let d;try{d=JSON.parse(m)}catch(e){return}hc.last=Date.now();if(d&&d.type!=='_ping')hc.emit('data',d)},up=>{
+      if(!up||won)return;won=cl;cls.forEach(o=>{if(o!==cl)o.close()});
+      hc=mkRelayConn('host',d=>cl.pub(rTopic(code,'h'),JSON.stringify({f:gid,d})));hc.me=gid;wire(hc);hc.send({type:'hello',name:myName,v:APP_V})});
+    cl.sub(rTopic(code,'g/'+gid));return cl});
+  return{get conn(){return hc},close(){if(hc)hc.open=false;cls.forEach(c=>c.close())}}}
 async function joinRoom(raw){
   const code=String(raw).toUpperCase().replace(/[^A-Z0-9]/g,'');if(code.length<4)return roomMsg('Type the room code your friend sent you.');
-  if(!canRtc())return;try{await loadPeer()}catch(e){return failJoin(code,'Could not load the connection library. Check your internet connection.')}
-  roomMsg(rejoin?'Reconnecting…':'Connecting…');peer=new Peer();const me=peer;let done=false;
-  const fail=msg=>{if(done||peer!==me)return;done=true;clearTimeout(to);failJoin(code,msg)};
-  const to=setTimeout(()=>fail("Couldn't connect. Check the code and that your friend's room is still open. Some work or school networks block direct connections."),rejoin?10000:30000);
-  peer.on('open',id=>{myId=id;hconn=peer.connect(PREFIX+code,{reliable:true,serialization:'json'});const hc=hconn;
-    hc.on('open',()=>{hc.send({type:'hello',name:myName});roomMsg('Connected. Loading the room…')});
-    hc.on('data',d=>{d=unpart(d);if(!d)return;if(d&&d.type==='snap'&&role!=='guest'){done=true;clearTimeout(to);const back=!!rejoin;rejoin=null;role='guest';roomCode=code;clearInterval(timer);roomUI();roomMsg('');toast(back?`Reconnected to room ${code}`:`Joined room ${code}: you're now on the shared desk`)}onData(d,hc)});
+  if(!canRtc())return;let lib=true;try{await loadPeer()}catch(e){lib=false}if(/[?&]relayonly/.test(location.search))lib=false;
+  roomMsg(rejoin?'Reconnecting…':'Step 1/3: reaching the connection service…');const tok={};joinTok=tok;let done=false,stage='service',relayTried=false;
+  const fail=msg=>{if(done||joinTok!==tok)return;done=true;clearTimeout(to);clearTimeout(rt);failJoin(code,msg)};
+  /* when it fails, say which step failed: the internet, the network between you, the code, or the app version */
+  const why={service:"Couldn't reach the connection service. Check your internet, then try again.",
+    link:"Found the room, but your two devices couldn't link. Check that you both have the same app version and try again.",
+    load:`Connected, but the room didn't finish loading. Make sure you both have the same app version (shown below: ${APP_V}). Close the app and open the link again, then retry.`,
+    relay:`Couldn't reach a room with code ${code}, directly or through the backup route. Check the code, that your friend's room is still open, and that you both have app version ${APP_V} (shown below).`};
+  const to=setTimeout(()=>fail(why[relayTried&&stage!=='load'?'relay':stage]),rejoin?15000:45000);
+  const wire=hc=>{
+    hc.on('data',d=>{if(joinTok!==tok&&role!=='guest')return;if(role==='guest'&&hconn!==hc)return;
+      if(d&&d.type==='part'&&role!=='guest'&&d.n>1){stage='load';roomMsg(`Step 3/3: loading the room… ${Math.round((d.i+1)/d.n*100)}%`)}
+      d=unpart(d);if(!d)return;
+      if(d.type==='snap'&&role!=='guest'){done=true;clearTimeout(to);clearTimeout(rt);hconn=hc;myId=hc.me||myId;
+        /* keep the route that worked, close the other */
+        if(hc.relay){try{peer&&peer.destroy()}catch(e){}peer=null}
+        else if(guestRelay){const g=guestRelay;guestRelay=null;try{g.conn&&g.conn.send({type:'_bye'})}catch(e){}setTimeout(()=>g.close(),400)}
+        const back=!!rejoin;rejoin=null;role='guest';roomCode=code;clearInterval(timer);roomUI();roomMsg('');toast(back?`Reconnected to room ${code}`:`Joined room ${code}: you're now on the shared desk${hc.relay?' (through the backup route)':''}`)}
+      onData(d,hc)});
     hc.on('close',()=>{if(role!=='guest'||hconn!==hc)return;/* unexpected drop (not "Leave room"): try to get back in */
-      rejoin={code,left:2};toast('Connection to the room was lost. Reconnecting…',true);leave(true,true);setTimeout(()=>{if(rejoin)joinRoom(code)},1500)});
-  });
-  peer.on('error',e=>{if(role==='guest'&&e.type!=='peer-unavailable')return;fail(e.type==='peer-unavailable'?'No open room with that code. Check it with your friend.':'Connection problem: '+(e.type||e.message))});
+      rejoin={code,left:2};toast('Connection to the room was lost. Reconnecting…',true);leave(true,true);setTimeout(()=>{if(rejoin)joinRoom(code)},1500)})};
+  /* the direct link is tried first; if it hasn't worked after a few seconds, the backup route starts too */
+  const startRelay=()=>{if(relayTried||done||joinTok!==tok)return;relayTried=true;if(!rejoin&&stage!=='load')roomMsg('No direct link yet: trying the backup route…');guestRelay=guestRelayStart(code,'g'+Math.random().toString(36).slice(2,12),wire)};
+  const rt=setTimeout(startRelay,rejoin?2500:6000);
+  if(!lib){startRelay();return}
+  peer=new Peer();const P=peer;
+  peer.on('open',id=>{if(peer!==P)return;stage=stage==='load'?stage:'link';if(!rejoin&&stage==='link')roomMsg('Step 2/3: linking to your friend\'s room…');const hc=peer.connect(PREFIX+code,{reliable:true,serialization:'json'});hc.me=id;
+    wire(hc);hc.on('open',()=>{stage='load';hc.send({type:'hello',name:myName,v:APP_V});roomMsg('Step 3/3: connected, loading the room…')})});
+  peer.on('error',()=>{if(role!=='guest')startRelay()});/* "no such room" from the direct service may just mean the host is on the backup route only */
 }
 function failJoin(code,msg){
   if(rejoin&&rejoin.left>0){rejoin.left--;leave(true,true);setTimeout(()=>{if(rejoin)joinRoom(code)},2500);return}
@@ -1379,7 +1450,7 @@ function failJoin(code,msg){
 }
 /* leaving: a guest gets their own saved account back (the room's desk belonged to the host) */
 function leave(quiet,keepState){
-  const was=role;role=null;const h=hconn;hconn=null;try{peer&&peer.destroy()}catch(e){}peer=null;conns=[];people=[];remote={};roomCode='';
+  const was=role;role=null;const h=hconn;hconn=null;try{peer&&peer.destroy()}catch(e){}peer=null;joinTok=null;hostRelays.forEach(c=>c.close());hostRelays=[];relayConns={};if(guestRelay){guestRelay.close();guestRelay=null}if(h&&h.relay)h.open=false;conns=[];people=[];remote={};roomCode='';
   if(was==='guest'&&rp&&rp.guest){delete mk[rp.key];rp=null;$('#rpbar').hidden=true;if(cur&&cur.replay)pick('NOVA')}
   if(was==='guest'&&!keepState){const s=loadState();if(s){pick(s.view&&mk[s.view.s]?s.view.s:cur&&mk[cur.s]?cur.s:'NOVA');toast('You left the room. Your own account is back.')}else if(!quiet)toast('You left the room')}
   else if(!quiet)toast('You left the room');
@@ -1694,7 +1765,9 @@ addEventListener('online',()=>{if(OFFLINE)toast('You are back online. Reload the
 
 /* installable offline app: save the app and the downloaded history on the device (needs https or localhost) */
 if('serviceWorker' in navigator&&(location.protocol==='https:'||location.hostname==='localhost'||location.hostname==='127.0.0.1')&&!/claude/.test(location.hostname))
-  navigator.serviceWorker.register('sw.js').then(()=>navigator.serviceWorker.ready).then(()=>{try{if(!localStorage.getItem('ptd-cached')){localStorage.setItem('ptd-cached','1');toast('Saved for offline use on this device: the app and its price history now open without internet.')}}catch(e){}}).catch(()=>{});
+  {/* a new version took over: reload once (not in the middle of a room) so everyone runs the same version */
+   const had=!!navigator.serviceWorker.controller;let rl=false;navigator.serviceWorker.addEventListener('controllerchange',()=>{if(!had||rl)return;rl=true;if(!role)location.reload();else toast('A newer version of the app is ready: it loads next time you open it.')})}
+  navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(()=>navigator.serviceWorker.ready).then(()=>{try{if(!localStorage.getItem('ptd-cached')){localStorage.setItem('ptd-cached','1');toast('Saved for offline use on this device: the app and its price history now open without internet.')}}catch(e){}}).catch(()=>{});
 {/* iPhone/iPad in Safari (not yet installed): explain Add to Home Screen once */
   const ios=/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1),standalone=navigator.standalone||matchMedia('(display-mode: standalone)').matches;
   let seen=false;try{seen=!!localStorage.getItem('ptd-ios-tip')}catch(e){}
