@@ -542,7 +542,7 @@ function sendChat(text){text=String(text).trim().slice(0,300);if(!text)return;if
   const m={type:'chat',id:myId,name:myName,text,ts:Date.now()};chatAdd(m);send(m)}
 let fills=[];/* every executed buy/sell, for the markers on the chart */
 let T,tickN,mk={},cur,cash,pos,orders,trades,eqH,alerts=[],oid=1,bracketUsed=false,side=1,lastF=null,speed=1,timer=null,dirty=true,tf=1,ctype='candles',tool='cross',draws={},showDraw=true,picked=false,pend=null,meas=null,view=120,off=-10,hov=null,drag=null,botTab='learn';
-const ind={e9:true,e21:true,vwap:false,bb:false,vol:true,rsi:false,atrs:false,fills:true};
+const ind={e9:true,e21:true,vwap:false,bb:false,vol:true,rsi:false,atrs:false,fills:false};
 const errs=[];
 const tl=t=>{const m=570+((t%DAY)+DAY)%DAY;return pad(Math.floor(m/60))+':'+pad(m%60)};
 const D=c=>new Date(c.t*60000);
@@ -1653,7 +1653,7 @@ function saveState(){
     const a=roomSaved?{...roomSaved,alerts}:rp&&rpSaved?rpSaved:{cash,pos,orders,trades,eqH,alerts,bracketUsed,fills};/* always save your own normal account, not a room's or a replay's */
     const dr={};for(const k in draws)if(!k.includes('·R'))dr[k]=draws[k];
     localStorage.setItem(SKEY,JSON.stringify({v:1,at:Date.now(),a:{cash:a.cash,pos:a.pos,orders:a.orders,trades:a.trades.slice(-1000),eqH:a.eqH.slice(-800),alerts:a.alerts,bracketUsed:a.bracketUsed,fills:(a.fills||[]).slice(-600),start:a.start||START},draws:dr,T,tickN,
-      sims:Object.fromEntries(sims().map(m=>[m.s,{price:m.price,base:m.base,anchor:m.anchor,trend:m.trend,c:m.c.slice(-1200)}])),view:{tf,ind,ctype,s:rp?(rpSaved&&rpSaved.view):cur.s,name:myName,cfg}}));
+      sims:Object.fromEntries(sims().map(m=>[m.s,{price:m.price,base:m.base,anchor:m.anchor,trend:m.trend,c:m.c.slice(-1200)}])),view:{tf,ind,ctype,mk2:1,s:rp?(rpSaved&&rpSaved.view):cur.s,name:myName,cfg}}));
     saveOk=true;
   }catch(e){if(saveOk){saveOk=false;toast("Couldn't save your progress in this browser (storage full or blocked).")}}
 }
@@ -1663,7 +1663,7 @@ function loadState(){
     if(+s.a.start>=100)START=+s.a.start;cash=+s.a.cash;pos=s.a.pos||{};orders=s.a.orders||[];trades=s.a.trades||[];eqH=s.a.eqH&&s.a.eqH.length?s.a.eqH:[START];alerts=s.a.alerts||[];bracketUsed=!!s.a.bracketUsed;fills=s.a.fills||[];draws=s.draws||{};
     oid=Math.max(oid,1+Math.max(0,...orders.map(o=>o.id||0),...alerts.map(a=>a.id||0),...orders.map(o=>o.grp||0)));
     if(Number.isFinite(s.T)&&s.sims){T=s.T;tickN=s.tickN||0;for(const k in s.sims){const m=mk[k];if(!m||!s.sims[k].c||!s.sims[k].c.length)continue;Object.assign(m,s.sims[k]);m.cur=m.c[m.c.length-1];m.prevP=m.price}}
-    const v=s.view||{};if(v.ind)Object.assign(ind,v.ind);if(v.cfg){if(CFG_OK.fee.includes(v.cfg.fee))cfg.fee=v.cfg.fee;if(CFG_OK.slip.includes(v.cfg.slip))cfg.slip=v.cfg.slip;cfg.sound=v.cfg.sound!==false}if(v.ctype)ctype=v.ctype;if(v.name){myName=v.name}
+    const v=s.view||{};if(v.ind)Object.assign(ind,v.ind);if(!v.mk2)ind.fills=false;/* buy / sell arrows now start hidden */if(v.cfg){if(CFG_OK.fee.includes(v.cfg.fee))cfg.fee=v.cfg.fee;if(CFG_OK.slip.includes(v.cfg.slip))cfg.slip=v.cfg.slip;cfg.sound=v.cfg.sound!==false}if(v.ctype)ctype=v.ctype;if(v.name){myName=v.name}
     return s;
   }catch(e){return null}
 }
